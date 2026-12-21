@@ -1,1 +1,204 @@
-# myImager
+# WellScan
+
+Desktop application (Windows + Linux) for imaging 96- and 384-well plates with
+
+* a **Zaber X-ASR100B120B-SE03D12** XY stage (positions stored on the controller, paced by an MCU over digital IO),
+* a **Basler a2A4504-18umPRO** (ace 2 Pro, 4504 × 4504 px, 2.74 µm pixels), hardware-triggered by the same MCU,
+* a Zaber filter wheel for **multi-channel imaging** (e.g. brightfield + fluorescence channels).
+
+It plans the scan from the plate and optics data you enter, computes the stage coordinates, writes them to the
+Zaber controller, configures the camera for triggered capture, saves every frame with its position and channel,
+and stitches the tiles into **one image per well and channel**.
+
+```
+┌──────────── PC (WellScan) ────────────┐     only for setup / acquisition storage
+│ plate + optics ─► scan plan ─► coords  │
+│ coords ──USB/serial──► Zaber stream buffer (stored on controller)
+│ camera settings ──USB3──► Basler       │
+│ frames ◄──USB3── Basler ─► run folder ─► stitcher ─► A1.tif, A2.tif …
+└────────────────────────────────────────┘
+        MCU  ──STEP──►  Zaber DI1          Zaber DO1 ──READY──► MCU
+        MCU  ──TRIG──►  camera Line1       camera Line2 ──EXPOSING──► MCU
+                                           Zaber DO2 ──DONE──► MCU
+```
+
+## Why Python + Nuitka (platform decision)
+
+| Option | Cross-platform | Vendor SDK support | Decompilation risk | Effort |
+|---|---|---|---|---|
+| Python + PyInstaller | ✔ | ✔ pypylon, zaber-motion (official) | **high** (bundles .pyc → trivially decompiled) | low |
+| **Python + Nuitka (chosen)** | ✔ | ✔ same official SDKs | **low**: compiled to C → native machine code, no bytecode | low |
+| C# / .NET | ✔ (Avalonia) | ✔ | high (IL decompiles to readable C#; needs obfuscator) | medium |
+| C++ / Qt | ✔ | ✔ | low | high |
+
+Nuitka translates every module of the app into C and compiles it with MSVC/GCC. The shipped program contains
+machine code, like a C++ application, so the readable-source decompilation risk you mentioned for Python
+does not apply. The GUI is Qt (PySide6, LGPL, linked dynamically) and looks and behaves the same on Windows and
+Linux. Both hardware SDKs are the vendors' official Python packages, and they bundle their native drivers.
+For development you run the plain sources with VS Code (or any editor). Only the release is compiled.
+
+## Install (development)
+
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate      Linux: source .venv/bin/activate
+pip install -r requirements.txt
+python run_wellscan.py                 # GUI
+python -m pytest                       # tests (no hardware needed; camera test uses the pylon emulator)
+```
+
+* **Basler:** `pypylon` contains the pylon runtime. On Linux, install the pylon udev rules
+  (from the Basler pylon package) so a normal user can open the USB3 camera, and raise the usbfs memory
+  (`usbcore.usbfs_memory_mb=1000`) for the 20 MB frames.
+* **Zaber:** on the first connection the Zaber library downloads its device database from zaber.io and then
+  caches it, so later use works offline. Linux users need to be in the `dialout` group for `/dev/ttyUSB*`.
+* Camera emulation for testing without hardware: set `PYLON_CAMEMU=1` before starting.
+
+## Build the protected release
+
+```bash
+pip install nuitka ordered-set zstandard      # + Windows: VS Build Tools C++ (or Nuitka fetches MinGW)
+python build_scripts/build.py                 # → dist/run_wellscan.dist/WellScan(.exe)  (folder)
+python build_scripts/build.py --onefile       # → dist/WellScan(.exe)                    (single file)
+```
+
+Build on each target OS (Nuitka does not cross-compile): Windows builds on Windows, Linux builds on the
+oldest Linux distribution you need to support.
+
+## Workflow (GUI tabs)
+
+### 1 · Plate & optics
+* **Plate preset:** 96 / 384 (also 24, 48, 1536) SBS footprints. Every value is editable: rows, columns,
+  pitch, A1 offset, and well shape and size. **Set the well size to the imaging (bottom) size from your plate's drawing.**
+* **Optics:** sensor pixels and pixel size (prefilled for the a2A4504), binning and ROI, then the scale from one of three sources:
+  * *Optical magnification* (e.g. 4×),
+  * *Lens*: focal length + object distance, using the thin lens: M = f / (d − f). The lens-to-sensor distance is also shown.
+  * *Measured µm/pixel*: the most accurate. Image a stage micrometer and enter the value.
+
+  The app shows the object pixel size and the **field of view in mm**.
+* **Image rotation / mirror / fine rotation** map the camera image onto the plate axes. Pick the setting at which the
+  live image shows column numbers increasing to the right and rows (A → H) increasing downward.
+* **Scan pattern**
+  * *Tile grid per well*: when the FOV is smaller than a well, a grid of tiles covers each well (well size +
+    margin) with at least the requested overlap. Tiles that miss a round well are skipped.
+  * *Area grid*: when one FOV covers several wells (low magnification, typical for 384), a single grid covers the
+    selected wells and the stitcher cuts out each well.
+  * Click or drag on the plate preview to choose wells. The preview shows tiles, the serpentine path and the live camera position.
+
+### 2 · Stage & calibration
+Connect (serial port, device address, axis numbers for X and Y). Then **Home**, jog, and **read the travel limits**.
+
+**Calibration (plate → stage coordinates).** Open the camera live view (tab 4), centre a well on the crosshair, type its
+name and press **Teach**.
+* 1 well → offset only (uses the axis signs and swap setting),
+* 2 wells (e.g. A1 + A12) → also the plate rotation and scale,
+* 3 wells (A1, A12, H1) → full affine (handles any skew). The RMS residual is displayed.
+
+Use **Centre well under camera** to check the calibration on any well.
+
+> **Plate size vs. travel:** A1→A12 is 99 mm, so a full 96-well row with edge tiles needs about 106 mm of travel.
+> Mount the plate with its **long side along the 120 mm axis** (tick *Stage X moves along plate rows* if that's
+> the X axis). Points outside the limits are shown in red and cannot be programmed.
+
+### 3 · Filters & channels (multi-channel imaging)
+Each channel has a name, a wheel position (1-based, like Zaber's `move index n`), an exposure and gain, and an optional
+pixel offset that corrects a filter-wedge or chromatic shift during stitching. **Go** moves the wheel and sets that
+exposure, so you can check each channel in the live view. Choose one of three modes:
+
+| Mode | Hardware | How it runs | Exposure per channel |
+|---|---|---|---|
+| **No filter wheel** | – | one frame per position | Camera tab |
+| **Separate wheel – one pass per channel** | wheel is its own Zaber device (on the stage's daisy chain or its own port) | the XY sequence is stored **once**. For each channel the PC turns the wheel, sets the exposure and re-arms the stage, and the MCU paces each pass as usual. Start it from the Camera tab. | set by the PC before each pass |
+| **Wheel on the XY controller – all channels per position** | wheel connected as an extra axis of the XY controller (e.g. axis 3) | the stored stream itself moves the wheel between frames, so **no PC is needed** for motion and every channel is taken at exactly the same stage position | **camera sequencer**: one set per channel, advanced after each exposure |
+
+* *Serpentine* channel order (1,2,3 then 3,2,1 at the next position) halves the wheel moves in the per-position mode.
+* The MCU handshake is unchanged: each channel is just one more frame. For the per-pass mode, the reference firmware's
+  `AUTO_CONTINUE` waits for the PC to re-arm (DONE goes low) and runs the next pass by itself.
+* "Software trigger" in the Camera tab runs a per-pass acquisition **with the PC simulating the MCU** (moves +
+  software triggers), which makes it a full test before wiring.
+* Without a camera sequencer, all channels of a per-position run share the first channel's exposure (the app warns).
+  The per-pass mode never needs the sequencer.
+
+### 4 · Program Zaber
+Shows the coordinate table (export it as CSV). **① Program** stores the sequence in the controller's stream buffer.
+**② Arm** starts it, and the controller then waits for the MCU. The PC can be disconnected after arming.
+
+Per position, the controller runs this 4-phase handshake:
+
+```
+wait DI1 == 1   →  line abs X Y  →  wait settle  →  DO1 = 1  →  wait DI1 == 0  →  DO1 = 0
+```
+At the end it optionally moves to the park position and sets DO2 = 1 (done).
+*Export program listing* writes the exact command sequence for review.
+
+* **PC test run** moves through all positions from the PC (no MCU). With the camera in *software trigger* mode it
+  also captures, which makes it a full end-to-end test before the MCU is wired.
+* **Stand-alone start (experimental):** installs a device trigger so a rising edge on a chosen DI restarts the stored
+  sequence without the PC. Verify this with your controller firmware in Zaber Launcher.
+* **Stream buffers are held in controller RAM**: after a power cycle, re-program (one click, or headless:
+  `WellScan program myplate.wsp`).
+* Each position takes 6 stream commands. If the controller rejects the program because the buffer is full, split the plate
+  (select fewer wells), reduce the overlap, or use the area mode.
+
+### 5 · Camera & acquisition
+Open the camera, set exposure, gain, pixel format (Mono8 / Mono12), trigger input (default **Line1, rising edge**),
+debounce and delay, and the status output (default **Line2 = ExposureActive**, so the MCU knows when the exposure has ended).
+**Apply** also sets binning and ROI to match the optics model, so FOV and stitching stay consistent.
+
+**Start acquisition** creates `<output>/<run>/` with `manifest.json` (all settings, the position list and the frame list) and
+saves frame *N* as `NNNNN_<well>_r<row>_c<col>[_<channel>].tif`. Frame N is entry N of the frame list
+(position × channel, in trigger order), because the MCU triggers exactly one frame per handshake.
+Frames are written on a separate thread, so the camera buffers don't overflow.
+
+### 6 · Stitch
+Choose a run folder → **Stitch**. For each well:
+1. Tiles are placed at their nominal stage positions (µm/pixel from the optics, after the orientation correction).
+2. *Refine*: phase correlation on every overlapping pair, then a weighted least-squares solve for all tile offsets,
+   which corrects stage repeatability and backlash errors. Featureless or unreliable overlaps are ignored and fall back to the stage position.
+3. Feather blending, the well crop, and an optional circular mask.
+4. Output: `stitched/A1.tif …` plus `overview.png` (a thumbnail montage in plate layout).
+
+**Multi-channel runs:** tiles are registered on the *reference channel* (pick the one with the most structure, e.g.
+brightfield). The other channels reuse those positions plus their channel offset, so all channels of a well stay pixel-aligned.
+Output: `stitched/<channel>/A1.tif`, per-channel overviews, and `stitched/A1_channels.tif` (ImageJ/Fiji hyperstack,
+C × Y × X, channel names as labels). If stage repeatability between passes is poor, enable *Register every channel separately*.
+
+Headless: `WellScan stitch <run_dir> [--wells A1,B2] [--scale 0.5] [--no-refine]`.
+
+## MCU
+
+`mcu/wellscan_mcu/wellscan_mcu.ino` is a reference sequencer (Arduino API, easy to port). It implements the handshake above,
+the camera trigger pulse, waiting for ExposureActive (or a fixed delay), timeouts, START button / serial `S`, and abort with `X`.
+
+**Electrical:** check the IO specifications of your Zaber controller (input voltage range, output type) and of the
+camera (Line1 is an opto-isolated input; Line2 is an opto-isolated output and needs a pull-up). Add level shifting or
+optocouplers as needed, and connect the IO grounds as the manuals describe.
+
+## Filter wheel notes
+
+* **Per-position mode** needs the wheel as an axis of the XY controller. Filter positions in the stream are absolute
+  angles: `angle of filter 1 + (n − 1) × angle between filters`. **Read spacing from wheel** fills in the device's
+  `motion.index.dist`. Check with *Go* that each filter lands centred. Stream speeds are converted to native units per
+  axis because a stream that mixes mm and degree axes has no common unit.
+* **Per-pass mode** works with any Zaber filter wheel (`move index n`). It needs the PC for the whole run, which
+  it is anyway, because it stores the images.
+* Program size: per-position runs store about 7 commands per frame (positions × channels). For large plates with many
+  channels, use the per-pass mode, which stores the XY sequence only once.
+* Basler sequencer: programmed with one set per channel (exposure, gain), advancing on `ExposureActive` falling
+  edge. The pylon camera emulator has no sequencer, so check the first run on the real a2A4504 (Fiji: per-channel
+  brightness should match the exposures).
+
+## Project layout
+
+```
+wellscan/core/      plate geometry, optics, calibration, scan planning, project file, stitching  (no hardware)
+wellscan/hw/        Zaber stage + filter wheel (zaber-motion), Basler camera + sequencer (pypylon),
+                    acquisition writer, multi-pass (one pass per channel) runner
+wellscan/gui/       PySide6 GUI (one module per tab)
+wellscan/app.py     entry point: GUI, or CLI sub-commands program | arm | points | stitch
+mcu/                MCU reference firmware
+build_scripts/      Nuitka build
+examples/           example projects (.wsp = JSON)
+tests/              pytest: geometry, calibration, stitching accuracy, stream programs (incl. wheel moves),
+                    multi-channel stitching/alignment, sequencer setup, emulated camera, multi-pass run
+```
