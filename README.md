@@ -54,6 +54,23 @@ python -m pytest                       # tests (no hardware needed; camera test 
   caches it, so later use works offline. Linux users need to be in the `dialout` group for `/dev/ttyUSB*`.
 * Camera emulation for testing without hardware: set `PYLON_CAMEMU=1` before starting.
 
+## Troubleshooting: no window appears
+
+1. Run the self-test from the activated environment:
+   ```bat
+   .venv\Scripts\activate
+   python run_wellscan.py selftest
+   ```
+   It checks every component, opens a test window and then the main window, printing each step
+   *before* it runs. If the program stops without a message, the **last printed step** is the part that
+   crashed. Send that output when asking for help.
+2. A normal start prints `WellScan x.y starting ... - log: <file>` and then `Window open`. If **nothing at all** is
+   printed, `python` is not the interpreter you installed. Check `where python` (Windows): the first entry must be
+   `...\.venv\Scripts\python.exe`, not `...\WindowsApps\python.exe`. On Windows 11, turn off
+   *Settings → Apps → Advanced app settings → App execution aliases → python.exe / python3.exe*.
+3. Start-up errors and native crash reports go to the log file
+   (Windows `%LOCALAPPDATA%\WellScan\wellscan.log`, Linux `~/.local/state/wellscan/wellscan.log`).
+
 ## Build the protected release
 
 ```bash

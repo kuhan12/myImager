@@ -7,6 +7,10 @@
     wellscan points project.wsp      print / export the coordinate table (CSV)
     wellscan stitch RUN_DIR          stitch an acquisition run folder
     wellscan devices                 list Basler cameras and serial ports
+    wellscan selftest                check every component and open a test window (troubleshooting)
+
+Start-up problems are written to the log file shown by `wellscan selftest`
+(Windows: %LOCALAPPDATA%\\WellScan\\wellscan.log, Linux: ~/.local/state/wellscan/wellscan.log).
 """
 from __future__ import annotations
 
@@ -16,6 +20,43 @@ import logging
 import sys
 
 COMMANDS = ("program", "arm", "points", "stitch", "devices")
+
+
+def log_path():
+    from pathlib import Path
+    import os
+    if sys.platform.startswith("win"):
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "WellScan"
+    else:
+        base = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "wellscan"
+    base.mkdir(parents=True, exist_ok=True)
+    return base / "wellscan.log"
+
+
+def _setup_logging():
+    """Console + log file; native crashes (faulthandler) go to the console, or to the log
+    file when there is no console (compiled GUI build started by double-click)."""
+    import faulthandler
+    path = log_path()
+    handler = logging.FileHandler(path, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    root = logging.getLogger()
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+    if sys.stderr is not None:
+        faulthandler.enable(sys.stderr)
+    else:
+        faulthandler.enable(open(path, "a", encoding="utf-8"))  # keep the file open for the process lifetime
+    return path
+
+
+def _show_startup_error(text: str):
+    try:
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        app = QApplication.instance() or QApplication(sys.argv[:1])
+        QMessageBox.critical(None, "WellScan could not start", text)
+    except Exception:
+        pass
 
 
 def _cli(argv):
@@ -112,14 +153,35 @@ def main(argv=None):
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__)
         return
-    from PySide6.QtWidgets import QApplication
-    from .gui.main_window import MainWindow
-    app = QApplication(sys.argv[:1])
-    app.setApplicationName("WellScan")
-    app.setOrganizationName("WellScan")
-    app.setStyle("Fusion")
-    w = MainWindow(argv[0] if argv else None)
-    w.show()
+    if argv and argv[0] == "selftest":
+        from .selftest import run
+        print(f"  Log file  {log_path()}", flush=True)
+        sys.exit(run())
+    path = _setup_logging()
+    from . import __version__
+    if sys.stdout is not None:
+        print(f"WellScan {__version__} starting (Python {sys.version.split()[0]}) - log: {path}", flush=True)
+    try:
+        from PySide6.QtWidgets import QApplication
+        from .gui.main_window import MainWindow
+        app = QApplication(sys.argv[:1])
+        app.setApplicationName("WellScan")
+        app.setOrganizationName("WellScan")
+        app.setStyle("Fusion")
+        w = MainWindow(argv[0] if argv else None)
+        w.show()
+        w.raise_()
+        w.activateWindow()
+        if sys.stdout is not None:
+            print("Window open - close it to exit.", flush=True)
+    except Exception:
+        import traceback
+        tb = traceback.format_exc()
+        logging.getLogger("wellscan").error("Start-up failed:\n%s", tb)
+        if sys.stderr is not None:
+            print(tb, file=sys.stderr, flush=True)
+        _show_startup_error(f"{tb.strip().splitlines()[-1]}\n\nDetails: {path}")
+        sys.exit(1)
     sys.exit(app.exec())
 
 

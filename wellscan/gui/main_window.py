@@ -89,12 +89,24 @@ class MainWindow(QMainWindow):
         geo = settings.value("geometry")
         if geo is not None:
             self.restoreGeometry(geo)
+        self._ensure_on_screen()
         path = project_path or settings.value("last_project", "")
         if path and Path(path).exists():
             self.open_project(path)
         else:
             self.load_project(Project())
         log.info("WellScan %s ready", __version__)
+
+    def _ensure_on_screen(self):
+        """Saved geometry can point at a monitor that is no longer attached -> centre on the primary screen."""
+        from PySide6.QtGui import QGuiApplication
+        screens = QGuiApplication.screens()
+        if not screens:
+            return
+        if not any(sc.availableGeometry().intersects(self.frameGeometry()) for sc in screens):
+            avail = QGuiApplication.primaryScreen().availableGeometry()
+            self.resize(min(self.width(), avail.width()), min(self.height(), avail.height()))
+            self.move(avail.center() - self.rect().center())
 
     # ------------------------------------------------------------------ menus
     def _menus(self):
