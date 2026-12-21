@@ -18,11 +18,6 @@ from ..core.project import FilterWheelSettings
 
 log = logging.getLogger(__name__)
 
-try:
-    from zaber_motion.ascii import Connection
-    HAVE_ZABER = True
-except Exception:  # pragma: no cover
-    HAVE_ZABER = False
 
 
 class ZaberFilterWheel:
@@ -49,8 +44,9 @@ class ZaberFilterWheel:
             device = stage.conn.get_device(cfg.device_address)
             device.identify()
         else:
-            if not HAVE_ZABER:
-                raise RuntimeError("zaber-motion is not installed")
+            from .zaber_stage import load_zaber
+            load_zaber()
+            from zaber_motion.ascii import Connection
             self._own_conn = Connection.open_serial_port(cfg.port)
             devs = self._own_conn.detect_devices()
             match = [d for d in devs if d.device_address == cfg.device_address]

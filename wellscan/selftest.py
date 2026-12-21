@@ -78,7 +78,6 @@ def run(show_window_s: float = 3.0) -> int:
         return ", ".join(p.device for p in list_ports.comports()) or "no serial ports"
 
     for name, fn in (("numpy", numpy_), ("OpenCV", cv2_), ("tifffile", tiff_), ("Qt (PySide6)", qt_),
-                     ("Zaber Motion Library", zaber_), ("Basler pylon (pypylon)", pylon_),
                      ("serial ports", serial_)):
         check(name, fn)
     if "Qt (PySide6)" in failed:
@@ -111,6 +110,35 @@ def run(show_window_s: float = 3.0) -> int:
     geo = w.frameGeometry()
     w.close()
     _ok(f"window at {geo.x()},{geo.y()} size {geo.width()}x{geo.height()}")
+
+    # Hardware drivers last: the GUI does not need them to open. Each is loaded in a separate
+    # process (when running from source) so a crash inside a driver DLL is reported, not fatal.
+    for name, fn, code in (
+            ("Zaber Motion Library", zaber_,
+             "from zaber_motion.ascii import Connection; from zaber_motion import Library; "
+             "Library.check_version(); print('loaded')"),
+            ("Basler pylon (pypylon)", pylon_,
+             "from pypylon import pylon; d=pylon.TlFactory.GetInstance().EnumerateDevices(); "
+             "print('pylon', pylon.GetPylonVersionString(), ';', "
+             "', '.join(x.GetModelName() for x in d) or 'no camera connected')")):
+        if "__compiled__" in globals():
+            check(name, fn)
+            continue
+        _step(f"load {name} (separate process)")
+        import subprocess
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+        if r.returncode == 0:
+            _ok(r.stdout.strip().splitlines()[-1] if r.stdout.strip() else "")
+        else:
+            failed.append(name)
+            code_hex = f"0x{r.returncode & 0xFFFFFFFF:08X}"
+            print(f"   FAILED (exit code {r.returncode} = {code_hex})", flush=True)
+            for line in (r.stderr or "").strip().splitlines()[-8:]:
+                print("     " + line, flush=True)
+            if code_hex == "0xC06D007E":
+                print("   -> a DLL this driver needs was not found. Install the Microsoft Visual C++\n"
+                      "      2015-2022 Redistributable (x64) and run: pip install --force-reinstall "
+                      + ("pypylon" if "pylon" in name else "zaber-motion"), flush=True)
 
     print("RESULT: " + ("all checks passed - the GUI works on this computer" if not failed
                         else f"FAILED: {', '.join(failed)}"), flush=True)

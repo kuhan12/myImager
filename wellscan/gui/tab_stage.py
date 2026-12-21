@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFormLay
 
 from ..core.calibration import TaughtPoint
 from ..core.plate import parse_well_name
-from ..hw.zaber_stage import HAVE_ZABER, list_serial_ports
+from ..hw.zaber_stage import list_serial_ports
 from .widgets import dspin, ispin, run_async
 
 log = logging.getLogger("wellscan")
@@ -44,7 +44,7 @@ class StageTab(QWidget):
         self.ax_y = ispin(1, 9, 2)
         self.b_conn = QPushButton("Connect")
         self.b_conn.clicked.connect(self.toggle_connect)
-        self.info = QLabel("Not connected" if HAVE_ZABER else "zaber-motion library missing")
+        self.info = QLabel("Not connected")
         self.info.setWordWrap(True)
         row = QHBoxLayout(); row.addWidget(self.port, 1); row.addWidget(b_ref)
         f.addRow("Serial port", row)

@@ -17,11 +17,29 @@ from ..core.project import CameraSettings
 
 log = logging.getLogger(__name__)
 
-try:
-    from pypylon import pylon, genicam
-    HAVE_PYLON = True
-except Exception:  # pragma: no cover
-    HAVE_PYLON = False
+# pypylon (and its native pylon DLLs) is loaded only when a camera is searched for or opened,
+# so the GUI starts even if the camera driver cannot be loaded on this PC.
+pylon = genicam = None
+_pylon_error = ""
+
+
+def load_pylon() -> bool:
+    global pylon, genicam, _pylon_error
+    if pylon is not None:
+        return True
+    try:
+        from pypylon import genicam as _genicam, pylon as _pylon
+    except Exception as e:  # pragma: no cover - depends on the installation
+        _pylon_error = f"{type(e).__name__}: {e}"
+        return False
+    pylon, genicam = _pylon, _genicam
+    return True
+
+
+def _require_pylon():
+    if not load_pylon():
+        raise RuntimeError("The Basler pylon library could not be loaded: " + _pylon_error +
+                           "\nReinstall it with: pip install --force-reinstall pypylon")
 
 
 FrameCallback = Callable[[np.ndarray, int, int], None]   # (image, frame_no, camera timestamp)
@@ -38,8 +56,7 @@ class BaslerCamera:
     # ------------------------------------------------------------- discovery
     @staticmethod
     def list_devices() -> List[Tuple[str, str]]:
-        if not HAVE_PYLON:
-            return []
+        _require_pylon()
         out = []
         for d in pylon.TlFactory.GetInstance().EnumerateDevices():
             out.append((f"{d.GetModelName()}  SN {d.GetSerialNumber()}", d.GetSerialNumber()))
@@ -50,8 +67,7 @@ class BaslerCamera:
         return self.cam is not None and self.cam.IsOpen()
 
     def open(self, serial: str = "") -> str:
-        if not HAVE_PYLON:
-            raise RuntimeError("pypylon is not installed")
+        _require_pylon()
         self.close()
         tl = pylon.TlFactory.GetInstance()
         if serial:

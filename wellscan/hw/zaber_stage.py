@@ -35,13 +35,28 @@ from ..core.scan import Frame, ScanPoint
 
 log = logging.getLogger(__name__)
 
-try:
-    from zaber_motion import Library, Units, Measurement
-    from zaber_motion.ascii import (Connection, DigitalOutputAction, IoPortType,
-                                    TriggerAction, TriggerCondition)
-    HAVE_ZABER = True
-except Exception:  # pragma: no cover - library missing
-    HAVE_ZABER = False
+# zaber-motion (and its native core DLL) is loaded only when it is needed, so the GUI starts
+# even if the library cannot be loaded on this PC.
+_zaber_loaded = False
+
+
+def load_zaber():
+    """Import zaber-motion on first use and publish its names in this module."""
+    global _zaber_loaded
+    if _zaber_loaded:
+        return
+    try:
+        from zaber_motion import Library, Measurement, Units
+        from zaber_motion.ascii import (Connection, DigitalOutputAction, IoPortType,
+                                        TriggerAction, TriggerCondition)
+    except Exception as e:  # pragma: no cover - depends on the installation
+        raise RuntimeError(f"The Zaber Motion Library could not be loaded: {type(e).__name__}: {e}\n"
+                           "Reinstall it with: pip install --force-reinstall zaber-motion") from e
+    globals().update(Library=Library, Measurement=Measurement, Units=Units, Connection=Connection,
+                     DigitalOutputAction=DigitalOutputAction, IoPortType=IoPortType,
+                     TriggerAction=TriggerAction, TriggerCondition=TriggerCondition)
+    _zaber_loaded = True
+
 
 MM = "mm"
 
@@ -154,8 +169,7 @@ class ZaberStage:
         return self.device is not None
 
     def connect(self, cfg: ZaberSettings) -> str:
-        if not HAVE_ZABER:
-            raise RuntimeError("zaber-motion is not installed")
+        load_zaber()
         self.disconnect()
         self.cfg = cfg
         try:   # cache the Zaber device database locally -> works offline after the first connection
@@ -260,6 +274,7 @@ class ZaberStage:
 
         With wheel.mode == "per_position" the filter wheel must be an axis of this
         controller; the stream then also moves the wheel between frames."""
+        load_zaber()
         cfg = self.cfg
         if not points:
             raise ValueError("No scan points")

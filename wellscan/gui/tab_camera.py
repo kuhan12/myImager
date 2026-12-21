@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, Q
 
 from ..core.runfile import save_image
 from ..hw.acquisition import AcquisitionRun
-from ..hw.basler_camera import HAVE_PYLON, BaslerCamera
+from ..hw.basler_camera import BaslerCamera
 from ..hw.multipass import MultiPassRun
 from .widgets import ImageView, dspin, run_async
 
@@ -57,7 +57,7 @@ class CameraTab(QWidget):
         row = QHBoxLayout(); row.addWidget(self.dev, 1); row.addWidget(b_ref)
         self.b_open = QPushButton("Open")
         self.b_open.clicked.connect(self.toggle_open)
-        self.info = QLabel("Closed" if HAVE_PYLON else "pypylon missing")
+        self.info = QLabel("Closed")
         self.info.setWordWrap(True)
         f.addRow("Device", row)
         f.addRow(self.b_open)
@@ -161,7 +161,9 @@ class CameraTab(QWidget):
         self.ui_timer = QTimer(self)
         self.ui_timer.setInterval(250)
         self.ui_timer.timeout.connect(self._tick)
-        self.refresh_devices()
+        # cameras are searched only on request (↻ / Open): loading the camera driver at
+        # start-up would stop the whole GUI from opening if the driver is broken
+        self.dev.addItem("(press ↻ to search for cameras)", "")
         self._enable(False)
 
     # ------------------------------------------------------------------ model
@@ -203,7 +205,8 @@ class CameraTab(QWidget):
             for label, serial in BaslerCamera.list_devices():
                 self.dev.addItem(label, serial)
         except Exception as e:
-            log.error("Camera enumeration failed: %s", e)
+            log.error("Camera search failed: %s", e)
+            QMessageBox.critical(self, "Camera", str(e))
         if self.dev.count() == 0:
             self.dev.addItem("(no camera found)", "")
 
