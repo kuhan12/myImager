@@ -1,0 +1,142 @@
+{
+  "version": 1,
+  "plate": {
+    "name": "96-well (SBS)",
+    "rows": 8,
+    "cols": 12,
+    "pitch_x": 9.0,
+    "pitch_y": 9.0,
+    "a1_x": 14.38,
+    "a1_y": 11.24,
+    "well_shape": "round",
+    "well_size": 6.4,
+    "length": 127.76,
+    "width": 85.48
+  },
+  "optics": {
+    "sensor_px_x": 4504,
+    "sensor_px_y": 4504,
+    "pixel_um": 2.74,
+    "binning": 1,
+    "roi_w": 0,
+    "roi_h": 0,
+    "scale_mode": "magnification",
+    "magnification": 4.0,
+    "focal_length_mm": 50.0,
+    "object_distance_mm": 150.0,
+    "measured_um_per_px": 2.74,
+    "rot90": 0,
+    "mirror": false,
+    "fine_angle_deg": 0.0
+  },
+  "scan": {
+    "mode": "per_well",
+    "overlap_pct": 15.0,
+    "margin_mm": 0.2,
+    "well_order": "rows_serpentine",
+    "skip_outside_tiles": true,
+    "selected": []
+  },
+  "calib": {
+    "swap_axes": true,
+    "x_sign": -1,
+    "y_sign": -1,
+    "a1_stage_x": 75.0,
+    "a1_stage_y": 110.0,
+    "points": [],
+    "x_min": 0.0,
+    "x_max": 100.0,
+    "y_min": 0.0,
+    "y_max": 120.0
+  },
+  "zaber": {
+    "port": "",
+    "baud": 115200,
+    "device_address": 1,
+    "axis_x": 1,
+    "axis_y": 2,
+    "stream_number": 1,
+    "buffer_number": 1,
+    "di_step": 1,
+    "do_ready": 1,
+    "do_done": 2,
+    "settle_ms": 50.0,
+    "speed_mm_s": 40.0,
+    "accel_mm_s2": 400.0,
+    "park_after": true,
+    "park_x": 0.0,
+    "park_y": 0.0,
+    "arm_trigger_di": 0,
+    "trigger_number": 1
+  },
+  "camera": {
+    "serial": "",
+    "exposure_us": 10000.0,
+    "gain_db": 0.0,
+    "pixel_format": "Mono8",
+    "trigger_source": "Line1",
+    "trigger_activation": "RisingEdge",
+    "trigger_delay_us": 0.0,
+    "debounce_us": 10.0,
+    "output_line": "Line2",
+    "output_source": "ExposureActive",
+    "reverse_x": false,
+    "reverse_y": false,
+    "image_format": "tif",
+    "output_dir": ""
+  },
+  "stitch": {
+    "refine": true,
+    "max_shift_px": 200,
+    "min_response": 0.05,
+    "blend": "feather",
+    "output_scale": 1.0,
+    "mask_round": true,
+    "output_format": "tif",
+    "reference_channel": "BF",
+    "register_each_channel": false,
+    "multichannel_tiff": true
+  },
+  "wheel": {
+    "mode": "per_pass",
+    "use_stage_connection": true,
+    "port": "",
+    "device_address": 2,
+    "axis": 1,
+    "index_dist_deg": 60.0,
+    "angle_offset_deg": 0.0,
+    "speed_deg_s": 360.0,
+    "settle_ms": 30.0,
+    "channel_order": "serpentine",
+    "pass_timeout_s": 120.0,
+    "channels": [
+      {
+        "name": "BF",
+        "filter_index": 1,
+        "exposure_us": 2000,
+        "gain_db": 0.0,
+        "enabled": true,
+        "offset_x_px": 0.0,
+        "offset_y_px": 0.0
+      },
+      {
+        "name": "GFP",
+        "filter_index": 2,
+        "exposure_us": 50000,
+        "gain_db": 6.0,
+        "enabled": true,
+        "offset_x_px": 0.0,
+        "offset_y_px": 0.0
+      },
+      {
+        "name": "RFP",
+        "filter_index": 3,
+        "exposure_us": 80000,
+        "gain_db": 6.0,
+        "enabled": true,
+        "offset_x_px": 0.0,
+        "offset_y_px": 0.0
+      }
+    ]
+  }
+}

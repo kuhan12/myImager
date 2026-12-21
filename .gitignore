@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+dist/
+build/
+*.build/
+*.dist/
+*.onefile-build/
+nuitka-crash-report.xml
+.pytest_cache/
