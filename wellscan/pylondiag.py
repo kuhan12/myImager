@@ -18,6 +18,41 @@ import sys
 _COMPILED = "__compiled__" in globals()
 
 
+def is_store_python() -> bool:
+    """True for the Microsoft Store Python (also inside a venv made from it)."""
+    paths = (sys.executable, sys.base_prefix, getattr(sys, "_base_executable", ""))
+    return any("WindowsApps" in (p or "") for p in paths)
+
+
+_SYSTEM_PYLON_VARS = ("GENICAM_GENTL32_PATH", "GENICAM_GENTL64_PATH", "GENICAM_CLPROTOCOL",
+                      "PYLON_DEV_DIR", "PYLON_ROOT", "PYLON_HOME")
+
+
+def isolate_env(env=None) -> dict:
+    """Copy of the environment without a system-wide Basler pylon installation, so pypylon uses
+    only its own bundled DLLs. Mixing them (an installed pylon on PATH / GENICAM_* plus pypylon of
+    another version) makes pylon load DLLs that do not match. WELLSCAN_KEEP_SYSTEM_PYLON=1 keeps it."""
+    env = dict(os.environ if env is None else env)
+    if env.get("WELLSCAN_KEEP_SYSTEM_PYLON"):
+        return env
+    for k in _SYSTEM_PYLON_VARS:
+        env.pop(k, None)
+    for k in list(env):
+        if k.upper() == "PATH":
+            env[k] = os.pathsep.join(p for p in env[k].split(os.pathsep)
+                                     if not ("basler" in p.lower() and "pylon" in p.lower()))
+    return env
+
+
+def isolate_process():
+    """Apply isolate_env() to this process (call before importing pypylon)."""
+    new = isolate_env()
+    for k in list(os.environ):
+        if k not in new:
+            del os.environ[k]
+    os.environ.update(new)
+
+
 def self_command(*args: str) -> list:
     """Command line that runs this program (source or compiled) with the given sub-command."""
     if _COMPILED:
@@ -40,6 +75,8 @@ def exit_code_text(rc: int) -> str:
 
 def probe(tls: list) -> int:
     """Child process: create the transport layers and print the cameras (one per line)."""
+    if not os.environ.get("WELLSCAN_RAW_ENV"):
+        isolate_process()
     from pypylon import pylon
     f = pylon.TlFactory.GetInstance()
     for name in tls:
@@ -57,10 +94,13 @@ def probe(tls: list) -> int:
     return 0
 
 
-def run_probe(tls: list, timeout: float = 60) -> tuple:
+def run_probe(tls: list, timeout: float = 60, raw_env: bool = False) -> tuple:
     """(ok, message). Runs `probe-pylon` in a separate process."""
+    env = dict(os.environ)
+    if raw_env:
+        env["WELLSCAN_RAW_ENV"] = "1"
     try:
-        r = subprocess.run(self_command("probe-pylon", ",".join(tls)), capture_output=True,
+        r = subprocess.run(self_command("probe-pylon", ",".join(tls)), capture_output=True, env=env,
                            text=True, timeout=timeout,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
@@ -81,8 +121,10 @@ def run_probe(tls: list, timeout: float = 60) -> tuple:
 def run() -> int:
     print(f"Python     {sys.version}")
     print(f"Executable {sys.executable}")
-    if "WindowsApps" in sys.executable:
-        print("  !! This is the Microsoft Store Python. Use the python.org installer instead.")
+    if is_store_python():
+        print(f"  !! This is the Microsoft Store Python ({sys.base_prefix}).\n"
+              "     It ignores PATH when loading DLLs, which breaks driver libraries such as pylon.\n"
+              "     Install Python from python.org and recreate the .venv (see README).")
     try:
         import pypylon
     except Exception as e:
@@ -154,7 +196,15 @@ def run() -> int:
                 failed += 1
                 print(f"  FAILED  {dll}: {e}")
 
-    print("\nCreate the USB transport layer (separate process)")
+    print("\nCreate the USB transport layer, system pylon visible (separate process)")
+    ok_raw, out_raw = run_probe(["BaslerUsb"], raw_env=True)
+    if not ok_raw:
+        print("  " + out_raw.splitlines()[0])
+    elif "MISSING" in out_raw:
+        print("  USB transport layer not available")
+    else:
+        print("  OK")
+    print("\nCreate the USB transport layer, as WellScan does it: pypylon only (separate process)")
     ok, out = run_probe(["BaslerUsb"])
     if ok:
         cams = [l[4:] for l in out.splitlines() if l.startswith("CAM ")]

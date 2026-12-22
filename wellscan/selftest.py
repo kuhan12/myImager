@@ -26,7 +26,8 @@ def run(show_window_s: float = 3.0) -> int:
     print("WellScan self-test", flush=True)
     print(f"  Python    {sys.version.split()[0]} ({platform.architecture()[0]}) at {sys.executable}", flush=True)
     print(f"  Platform  {platform.platform()}", flush=True)
-    if "WindowsApps" in sys.executable:
+    from .pylondiag import is_store_python
+    if is_store_python():
         print("  WARNING: this is the Microsoft Store Python / app alias - install Python from python.org",
               flush=True)
     if sys.prefix == sys.base_prefix:
@@ -131,7 +132,9 @@ def run(show_window_s: float = 3.0) -> int:
             continue
         _step(f"load {name} (separate process)")
         import subprocess
-        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+        from .pylondiag import isolate_env
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120,
+                           env=isolate_env())
         if r.returncode == 0:
             _ok(r.stdout.strip().splitlines()[-1] if r.stdout.strip() else "")
         else:

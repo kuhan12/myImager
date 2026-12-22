@@ -29,6 +29,8 @@ def load_pylon() -> bool:
     if pylon is not None:
         return True
     try:
+        from ..pylondiag import isolate_process
+        isolate_process()       # keep a system-wide pylon installation out of this process
         from pypylon import genicam as _genicam, pylon as _pylon
     except Exception as e:  # pragma: no cover - depends on the installation
         _pylon_error = f"{type(e).__name__}: {e}"

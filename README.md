@@ -56,7 +56,12 @@ python -m pytest                       # tests (no hardware needed; camera test 
 
 ## Troubleshooting: "Windows fatal exception code 0xc06d007e" when searching for cameras
 
-This means a pylon transport-layer DLL could not be loaded. WellScan only loads the **USB**
+This means a pylon transport-layer DLL could not be loaded. The two known causes are the
+**Microsoft Store Python** (also a `.venv` created from it: it ignores `PATH` when loading DLLs) and a
+system-wide **pylon Software Suite** of another version mixing its DLLs with pypylon's. WellScan
+hides the system pylon from its own process (set `WELLSCAN_KEEP_SYSTEM_PYLON=1` to disable); for the
+Store Python, install Python from python.org, delete `.venv` and create it again with
+`py -3.13 -m venv .venv`. WellScan only loads the **USB**
 transport layer (the a2A4504 is a USB3 camera), which avoids broken GigE/CoaXPress or third-party
 GenTL layers. If it still happens:
 
