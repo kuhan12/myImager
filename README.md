@@ -54,6 +54,20 @@ python -m pytest                       # tests (no hardware needed; camera test 
   caches it, so later use works offline. Linux users need to be in the `dialout` group for `/dev/ttyUSB*`.
 * Camera emulation for testing without hardware: set `PYLON_CAMEMU=1` before starting.
 
+## Troubleshooting: "Windows fatal exception code 0xc06d007e" when searching for cameras
+
+This means a pylon transport-layer DLL could not be loaded. WellScan only loads the **USB**
+transport layer (the a2A4504 is a USB3 camera), which avoids broken GigE/CoaXPress or third-party
+GenTL layers. If it still happens:
+
+1. Install the Microsoft Visual C++ 2015-2022 Redistributable **x64**.
+2. Install the Basler pylon Software Suite (choose the USB3 Vision driver) and reboot.
+3. Check `echo %GENICAM_GENTL64_PATH%` and `PATH` for other camera vendors' GenTL folders.
+4. `pip install --force-reinstall pypylon`
+
+To search other transport layers set `WELLSCAN_PYLON_TL`, e.g. `set WELLSCAN_PYLON_TL=BaslerUsb,BaslerGigE`
+(or `all`).
+
 ## Troubleshooting: no window appears
 
 1. Run the self-test from the activated environment:

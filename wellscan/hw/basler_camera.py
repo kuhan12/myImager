@@ -8,6 +8,7 @@ output line (default Line2) so the MCU knows when it may move the stage again.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from typing import Callable, List, Optional, Tuple
 
@@ -54,29 +55,67 @@ class BaslerCamera:
         self.errors = 0
 
     # ------------------------------------------------------------- discovery
+    # Only the transport layers that are needed are loaded. Asking pylon for "all devices" loads
+    # every transport layer (GigE, CoaXPress, third-party GenTL producers...), and one with a
+    # missing DLL crashes the whole program (Windows exception 0xC06D007E). The a2A4504 is a
+    # USB3 camera, so by default only the USB layer (plus the emulator if PYLON_CAMEMU is set)
+    # is used. WELLSCAN_PYLON_TL overrides this: e.g. "BaslerUsb,BaslerGigE", or "all".
+    _tls: dict = {}
+
     @staticmethod
-    def list_devices() -> List[Tuple[str, str]]:
+    def transport_layers() -> List[str]:
+        env = os.environ.get("WELLSCAN_PYLON_TL", "").strip()
+        if env:
+            return [t.strip() for t in env.split(",") if t.strip()]
+        tls = ["BaslerUsb"]
+        if os.environ.get("PYLON_CAMEMU"):
+            tls.append("BaslerCamEmu")
+        return tls
+
+    @classmethod
+    def _enumerate(cls):
+        """List of (transport layer, DeviceInfo) for the configured transport layers."""
         _require_pylon()
+        factory = pylon.TlFactory.GetInstance()
+        names = cls.transport_layers()
+        if any(n.lower() == "all" for n in names):
+            return [(factory, d) for d in factory.EnumerateDevices()]
         out = []
-        for d in pylon.TlFactory.GetInstance().EnumerateDevices():
-            out.append((f"{d.GetModelName()}  SN {d.GetSerialNumber()}", d.GetSerialNumber()))
+        for name in names:
+            tl = cls._tls.get(name)
+            if tl is None:
+                try:
+                    tl = factory.CreateTl(name)
+                except Exception as e:
+                    log.warning("pylon transport layer %s is not available: %s", name, e)
+                    continue
+                if tl is None:
+                    log.warning("pylon transport layer %s is not available", name)
+                    continue
+                cls._tls[name] = tl
+            out.extend((tl, d) for d in tl.EnumerateDevices())
         return out
+
+    @classmethod
+    def list_devices(cls) -> List[Tuple[str, str]]:
+        return [(f"{d.GetModelName()}  SN {d.GetSerialNumber()}", d.GetSerialNumber())
+                for _, d in cls._enumerate()]
 
     @property
     def is_open(self) -> bool:
         return self.cam is not None and self.cam.IsOpen()
 
     def open(self, serial: str = "") -> str:
-        _require_pylon()
         self.close()
-        tl = pylon.TlFactory.GetInstance()
+        found = self._enumerate()
         if serial:
-            di = pylon.DeviceInfo()
-            di.SetSerialNumber(serial)
-            dev = tl.CreateDevice(di)
-        else:
-            dev = tl.CreateFirstDevice()
-        self.cam = pylon.InstantCamera(dev)
+            found = [(tl, d) for tl, d in found if d.GetSerialNumber() == serial]
+        if not found:
+            raise RuntimeError(f"Camera {serial} not found" if serial else
+                               "No camera found (searched: " + ", ".join(self.transport_layers()) +
+                               "). Check the USB3 cable and that the Basler pylon USB driver is installed.")
+        tl, di = found[0]
+        self.cam = pylon.InstantCamera(tl.CreateDevice(di))
         self.cam.Open()
         info = self.cam.GetDeviceInfo()
         s = f"{info.GetModelName()} SN {info.GetSerialNumber()} ({self.get('Width')}x{self.get('Height')})"

@@ -68,7 +68,10 @@ def run(show_window_s: float = 3.0) -> int:
 
     def pylon_():
         from pypylon import pylon
-        devs = pylon.TlFactory.GetInstance().EnumerateDevices()
+        tl = pylon.TlFactory.GetInstance().CreateTl("BaslerUsb")
+        if tl is None:
+            raise RuntimeError("pylon USB transport layer not available")
+        devs = tl.EnumerateDevices()
         names = ", ".join(d.GetModelName() for d in devs) or "no camera connected"
         ver = getattr(pylon, "GetPylonVersionString", lambda: "?")()
         return f"pylon {ver}; {names}"
@@ -118,7 +121,9 @@ def run(show_window_s: float = 3.0) -> int:
              "from zaber_motion.ascii import Connection; from zaber_motion import Library; "
              "Library.check_version(); print('loaded')"),
             ("Basler pylon (pypylon)", pylon_,
-             "from pypylon import pylon; d=pylon.TlFactory.GetInstance().EnumerateDevices(); "
+             "import sys; from pypylon import pylon; t=pylon.TlFactory.GetInstance().CreateTl('BaslerUsb'); "
+             "t is None and sys.exit('pylon USB transport layer not available - install the Basler pylon "
+             "Software Suite (USB3 Vision driver)'); d=t.EnumerateDevices(); "
              "print('pylon', pylon.GetPylonVersionString(), ';', "
              "', '.join(x.GetModelName() for x in d) or 'no camera connected')")):
         if "__compiled__" in globals():
