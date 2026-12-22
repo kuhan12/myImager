@@ -64,6 +64,7 @@ GenTL layers. If it still happens:
 2. Install the Basler pylon Software Suite (choose the USB3 Vision driver) and reboot.
 3. Check `echo %GENICAM_GENTL64_PATH%` and `PATH` for other camera vendors' GenTL folders.
 4. `pip install --force-reinstall pypylon`
+5. Run `python run_wellscan.py pylondiag`: it loads each pylon DLL one by one and names the one that fails.
 
 To search other transport layers set `WELLSCAN_PYLON_TL`, e.g. `set WELLSCAN_PYLON_TL=BaslerUsb,BaslerGigE`
 (or `all`).

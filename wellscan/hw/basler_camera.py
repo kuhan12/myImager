@@ -72,9 +72,24 @@ class BaslerCamera:
             tls.append("BaslerCamEmu")
         return tls
 
+    _probed = False
+
+    @classmethod
+    def _safety_probe(cls):
+        """Before pylon loads its transport layers in this process, do it once in a separate
+        process: a missing DLL there crashes the child, not the GUI, and becomes an error."""
+        if cls._probed or os.environ.get("WELLSCAN_NO_PROBE"):
+            return
+        from ..pylondiag import run_probe
+        ok, msg = run_probe(cls.transport_layers())
+        if not ok:
+            raise RuntimeError(msg)
+        cls._probed = True
+
     @classmethod
     def _enumerate(cls):
         """List of (transport layer, DeviceInfo) for the configured transport layers."""
+        cls._safety_probe()
         _require_pylon()
         factory = pylon.TlFactory.GetInstance()
         names = cls.transport_layers()

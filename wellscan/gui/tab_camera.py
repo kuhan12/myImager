@@ -7,8 +7,8 @@ import time
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QObject, QTimer, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
                                QLineEdit, QMessageBox, QProgressBar, QPushButton, QVBoxLayout, QWidget)
 
 from ..core.runfile import save_image
@@ -201,12 +201,18 @@ class CameraTab(QWidget):
     # ------------------------------------------------------------------ device
     def refresh_devices(self):
         self.dev.clear()
+        QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            for label, serial in BaslerCamera.list_devices():
-                self.dev.addItem(label, serial)
+            devices = BaslerCamera.list_devices()
         except Exception as e:
+            devices = None
+            QApplication.restoreOverrideCursor()
             log.error("Camera search failed: %s", e)
             QMessageBox.critical(self, "Camera", str(e))
+        else:
+            QApplication.restoreOverrideCursor()
+        for label, serial in devices or []:
+            self.dev.addItem(label, serial)
         if self.dev.count() == 0:
             self.dev.addItem("(no camera found)", "")
 

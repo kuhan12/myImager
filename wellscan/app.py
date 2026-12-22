@@ -8,6 +8,7 @@
     wellscan stitch RUN_DIR          stitch an acquisition run folder
     wellscan devices                 list Basler cameras and serial ports
     wellscan selftest                check every component and open a test window (troubleshooting)
+    wellscan pylondiag               find out why the Basler pylon library does not load
 
 Start-up problems are written to the log file shown by `wellscan selftest`
 (Windows: %LOCALAPPDATA%\\WellScan\\wellscan.log, Linux: ~/.local/state/wellscan/wellscan.log).
@@ -153,6 +154,12 @@ def main(argv=None):
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__)
         return
+    if argv and argv[0] == "probe-pylon":       # internal: used by the GUI's camera search
+        from .pylondiag import probe
+        sys.exit(probe((argv[1] if len(argv) > 1 else "BaslerUsb").split(",")))
+    if argv and argv[0] == "pylondiag":
+        from .pylondiag import run as diag
+        sys.exit(diag())
     if argv and argv[0] == "selftest":
         from .selftest import run
         print(f"  Log file  {log_path()}", flush=True)
