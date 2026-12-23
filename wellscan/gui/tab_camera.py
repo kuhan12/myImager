@@ -260,7 +260,7 @@ class CameraTab(QWidget):
             log.warning("Camera delivers %sx%s px but the optics model expects %dx%d - adjust sensor/ROI on the "
                         "Plate tab", w, h, exp_w, exp_h)
         if live:
-            self.cam.start(self._on_live, triggered=False)
+            self.cam.start(self._on_live, triggered=False, live=True)
         log.info("Camera settings applied%s", f" ({len(warns)} warnings)" if warns else "")
 
     # ------------------------------------------------------------------ preview
@@ -282,7 +282,7 @@ class CameraTab(QWidget):
             return
         if on:
             self.cam.set("TriggerMode", "Off")
-            self.cam.start(self._on_live, triggered=False)
+            self.cam.start(self._on_live, triggered=False, live=True)
         else:
             self.cam.stop()
 

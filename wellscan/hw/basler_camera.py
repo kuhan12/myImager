@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
 from typing import Callable, List, Optional, Tuple
 
 import numpy as np
@@ -141,6 +142,9 @@ class BaslerCamera:
 
     def close(self):
         self.stop()
+        if self.grabbing:       # never destroy the device under a running grab thread
+            log.error("Camera not closed: grab thread still running")
+            return
         if self.cam is not None:
             try:
                 self.cam.Close()
@@ -340,49 +344,74 @@ class BaslerCamera:
             if mode:
                 self.set("TriggerMode", mode)
 
-    def start(self, callback: FrameCallback, triggered: bool, max_buffers: int = 16):
-        """Start grabbing in a background thread; callback runs in that thread."""
+    def start(self, callback: FrameCallback, triggered: bool, max_buffers: int = 16,
+              live: bool = False, live_fps: float = 10.0):
+        """Start grabbing in a background thread; callback runs in that thread.
+
+        live=True (preview): keep only the newest frame (LatestImageOnly, 3 buffers) and copy at
+        most live_fps frames per second. A 4512x4512 frame is 20 MB: copying every frame plus 16
+        queued buffers costs ~0.5 GB/s of memory traffic for a preview nobody can see that fast.
+        """
         self.stop()
+        if self.grabbing:
+            raise RuntimeError("The previous grab did not stop; close and reopen the camera")
         self.set("TriggerSelector", "FrameStart")
         self.set("TriggerMode", "On" if triggered else "Off")
-        self.cam.MaxNumBuffer.Value = max_buffers
+        self.cam.MaxNumBuffer.Value = 3 if live else max_buffers
         self.frames = 0
         self.errors = 0
         self._stop.clear()
-        self.cam.StartGrabbing(pylon.GrabStrategy_OneByOne)
+        self.cam.StartGrabbing(pylon.GrabStrategy_LatestImageOnly if live else pylon.GrabStrategy_OneByOne)
+        cam, stop_ev = self.cam, self._stop
+        min_dt = 1.0 / live_fps if live and live_fps > 0 else 0.0
 
         def run():
-            while not self._stop.is_set() and self.cam.IsGrabbing():
-                try:
-                    res = self.cam.RetrieveResult(250, pylon.TimeoutHandling_Return)
-                except Exception as e:
-                    log.error("RetrieveResult: %s", e)
-                    break
-                if res is None or not res.IsValid():
-                    continue
-                try:
-                    if res.GrabSucceeded():
-                        img = res.GetArray().copy()
-                        fn, ts = self.frames, res.GetTimeStamp()
-                        self.frames += 1
-                        callback(img, fn, ts)
-                    else:
-                        self.errors += 1
-                        log.error("Frame error: %s", res.GetErrorDescription())
-                finally:
-                    res.Release()
+            last = 0.0
             try:
-                self.cam.StopGrabbing()
-            except Exception:
-                pass
+                while not stop_ev.is_set() and cam.IsGrabbing():
+                    try:
+                        res = cam.RetrieveResult(250, pylon.TimeoutHandling_Return)
+                    except Exception as e:
+                        log.error("RetrieveResult: %s", e)
+                        break
+                    if res is None or not res.IsValid():
+                        continue
+                    try:
+                        if res.GrabSucceeded():
+                            fn = self.frames
+                            self.frames += 1
+                            now = time.monotonic()
+                            if min_dt and now - last < min_dt:
+                                continue            # preview: drop frames we would not show
+                            last = now
+                            img = res.GetArray().copy()
+                            callback(img, fn, res.GetTimeStamp())
+                        else:
+                            self.errors += 1
+                            log.error("Frame error: %s", res.GetErrorDescription())
+                    finally:
+                        res.Release()
+            except Exception as e:      # never let a Python error kill the loop silently
+                log.error("Grab loop stopped: %s", e)
+            finally:
+                try:
+                    cam.StopGrabbing()      # stopped by the thread that grabs, not by another one
+                except Exception:
+                    pass
 
         self._thread = threading.Thread(target=run, name="pylon-grab", daemon=True)
         self._thread.start()
 
-    def stop(self):
+    def stop(self, timeout: float = 10.0):
+        """Stop grabbing. The grab thread stops the camera itself; we only wait for it, so pylon
+        is never stopped or closed while that thread is still inside RetrieveResult."""
         self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=3)
+        t = self._thread
+        if t is not None:
+            t.join(timeout)
+            if t.is_alive():
+                log.error("Camera grab thread did not stop within %.0f s", timeout)
+                return              # keep self._thread: grabbing stays True, close() will refuse
             self._thread = None
         if self.cam is not None:
             try:
