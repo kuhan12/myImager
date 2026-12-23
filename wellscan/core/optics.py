@@ -1,7 +1,7 @@
 """Camera + optics model: object-side pixel size, field of view and image orientation.
 
 Default sensor values are for the Basler ace 2 Pro a2A4504-18umPRO
-(Sony IMX541, 4504 x 4504 px, 2.74 um pixels, ~12.3 x 12.3 mm).
+(Sony IMX541, 4512 x 4512 px, 2.74 um pixels, ~12.4 x 12.4 mm).
 """
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ import numpy as np
 
 @dataclass
 class OpticsDef:
-    sensor_px_x: int = 4504
-    sensor_px_y: int = 4504
+    sensor_px_x: int = 4512
+    sensor_px_y: int = 4512
     pixel_um: float = 2.74            # sensor pixel pitch
     binning: int = 1
     roi_w: int = 0                    # 0 -> full sensor width

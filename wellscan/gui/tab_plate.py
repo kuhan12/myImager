@@ -57,8 +57,8 @@ class PlateTab(QWidget):
         # ---------------- optics
         g = QGroupBox("Camera && optics")
         f = QFormLayout(g)
-        self.px_x = ispin(16, 20000, 4504, "px")
-        self.px_y = ispin(16, 20000, 4504, "px")
+        self.px_x = ispin(16, 20000, 4512, "px")
+        self.px_y = ispin(16, 20000, 4512, "px")
         self.pixel_um = dspin(0.5, 30, 2.74, 3, 0.01, "µm")
         self.binning = QComboBox()
         self.binning.addItems(["1", "2", "3", "4"])

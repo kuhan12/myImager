@@ -14,8 +14,8 @@
     "width": 85.48
   },
   "optics": {
-    "sensor_px_x": 4504,
-    "sensor_px_y": 4504,
+    "sensor_px_x": 4512,
+    "sensor_px_y": 4512,
     "pixel_um": 2.74,
     "binning": 1,
     "roi_w": 0,

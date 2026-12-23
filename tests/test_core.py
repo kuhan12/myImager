@@ -38,7 +38,7 @@ def test_plate_presets():
 def test_optics():
     o = OpticsDef(magnification=2.0)
     assert o.object_pixel_um() == pytest.approx(1.37)
-    assert o.fov_mm()[0] == pytest.approx(4504 * 1.37e-3)
+    assert o.fov_mm()[0] == pytest.approx(4512 * 1.37e-3)
     o = OpticsDef(scale_mode="lens", focal_length_mm=50, object_distance_mm=100)
     assert o.effective_magnification() == pytest.approx(1.0)
     o = OpticsDef(scale_mode="measured", measured_um_per_px=5.0, roi_w=1000, roi_h=500, rot90=1)
