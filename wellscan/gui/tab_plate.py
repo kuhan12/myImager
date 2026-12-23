@@ -10,6 +10,15 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QHB
 from ..core.plate import PRESETS, PlateDef
 from .widgets import PlatePreview, dspin, ispin
 
+CAMERA_SIDES = [("Above the plate (looking down)", "top"),
+                ("Below the plate (inverted, looking up through the bottom)", "bottom")]
+SIDE_HELP = {
+    "top": "Camera above the plate: the image is used as it is. If the stitched wells come out "
+           "rotated or mirrored, correct it with Image rotation / Mirror below.",
+    "bottom": "Camera below the plate: it sees the plate mirrored left-right; WellScan mirrors it "
+              "back so A1 is top-left. Rotation / Mirror below only correct how the camera is mounted.",
+}
+
 SCALE_MODES = [("Optical magnification", "magnification"),
                ("Lens: focal length + object distance", "lens"),
                ("Measured µm / pixel", "measured")]
@@ -73,6 +82,14 @@ class PlateTab(QWidget):
         self.focal = dspin(1, 2000, 50, 2, 1, "mm")
         self.obj_dist = dspin(1, 5000, 150, 2, 1, "mm")
         self.meas = dspin(0.01, 500, 2.74, 4, 0.01, "µm/px")
+        self.side = QComboBox()
+        for t, _ in CAMERA_SIDES:
+            self.side.addItem(t)
+        self.side.setToolTip("Where the camera looks from. Results are always shown as seen from above\n"
+                             "(A1 top-left); a camera below the plate sees it mirrored, which is undone.")
+        self.side_info = QLabel()
+        self.side_info.setWordWrap(True)
+        self.side_info.setStyleSheet("color:#555")
         self.rot = QComboBox()
         self.rot.addItems(["0°", "90° CCW", "180°", "270° CCW"])
         self.mirror = QCheckBox("Mirror horizontally")
@@ -88,6 +105,8 @@ class PlateTab(QWidget):
         f.addRow("Focal length", self.focal)
         f.addRow("Object (focus) distance", self.obj_dist)
         f.addRow("Measured scale", self.meas)
+        f.addRow("Camera position", self.side)
+        f.addRow("", self.side_info)
         f.addRow("Image rotation", self.rot)
         f.addRow("", self.mirror)
         f.addRow("Fine rotation", self.fine)
@@ -162,7 +181,7 @@ class PlateTab(QWidget):
                   self.pixel_um, self.mag, self.focal, self.obj_dist, self.meas, self.fine, self.overlap,
                   self.margin):
             w.valueChanged.connect(self._edited)
-        for w in (self.shape, self.binning, self.scale_mode, self.rot, self.mode, self.order):
+        for w in (self.shape, self.binning, self.scale_mode, self.side, self.rot, self.mode, self.order):
             w.currentIndexChanged.connect(self._edited)
         for w in (self.mirror, self.skip):
             w.toggled.connect(self._edited)
@@ -185,6 +204,8 @@ class PlateTab(QWidget):
             self.scale_mode.setCurrentIndex([m for _, m in SCALE_MODES].index(o.scale_mode))
             self.mag.setValue(o.magnification); self.focal.setValue(o.focal_length_mm)
             self.obj_dist.setValue(o.object_distance_mm); self.meas.setValue(o.measured_um_per_px)
+            sides = [m for _, m in CAMERA_SIDES]
+            self.side.setCurrentIndex(sides.index(o.camera_side) if o.camera_side in sides else 0)
             self.rot.setCurrentIndex(o.rot90 % 4); self.mirror.setChecked(o.mirror)
             self.fine.setValue(o.fine_angle_deg)
             self.mode.setCurrentIndex([m for _, m in MODES].index(s.mode))
@@ -210,6 +231,7 @@ class PlateTab(QWidget):
         o.scale_mode = SCALE_MODES[self.scale_mode.currentIndex()][1]
         o.magnification, o.focal_length_mm = self.mag.value(), self.focal.value()
         o.object_distance_mm, o.measured_um_per_px = self.obj_dist.value(), self.meas.value()
+        o.camera_side = CAMERA_SIDES[self.side.currentIndex()][1]
         o.rot90, o.mirror, o.fine_angle_deg = self.rot.currentIndex(), self.mirror.isChecked(), self.fine.value()
         s = project.scan
         s.mode = MODES[self.mode.currentIndex()][1]
@@ -255,6 +277,7 @@ class PlateTab(QWidget):
         for w, show in ((self.mag, mode == "magnification"), (self.focal, mode == "lens"),
                         (self.obj_dist, mode == "lens"), (self.meas, mode == "measured")):
             f.setRowVisible(w, show)
+        self.side_info.setText(SIDE_HELP[CAMERA_SIDES[self.side.currentIndex()][1]])
 
     def refresh(self, project, points, summary: str):
         o = project.optics

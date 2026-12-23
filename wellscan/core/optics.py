@@ -37,6 +37,11 @@ class OpticsDef:
     rot90: int = 0
     mirror: bool = False
     fine_angle_deg: float = 0.0
+    # Where the camera looks from. Stitched images are always shown as seen from ABOVE
+    # (A1 top-left). A camera BELOW the plate (inverted microscope, looking up through the
+    # well bottom) sees the plate mirrored left-right, so the stitcher mirrors it back.
+    #   "top": camera above the plate, looking down      "bottom": camera below, looking up
+    camera_side: str = "top"
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -87,8 +92,9 @@ class OpticsDef:
         return w * p, h * p
 
     def orient(self, img: np.ndarray) -> np.ndarray:
-        """Apply rot90/mirror so the image axes match the plate axes."""
+        """Apply rot90/mirror (camera mounting) and the camera side so the image axes match the
+        plate axes as seen from above."""
         out = np.rot90(img, self.rot90 % 4) if self.rot90 % 4 else img
-        if self.mirror:
+        if self.mirror != (self.camera_side == "bottom"):
             out = out[:, ::-1]
         return np.ascontiguousarray(out)

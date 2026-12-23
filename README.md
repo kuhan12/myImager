@@ -102,6 +102,22 @@ python build_scripts/build.py --onefile       # → dist/WellScan(.exe)         
 Build on each target OS (Nuitka does not cross-compile): Windows builds on Windows, Linux builds on the
 oldest Linux distribution you need to support.
 
+
+## Camera position and image orientation
+
+*Plate & optics → Camera position* tells WellScan where the camera looks from:
+
+- **Above the plate (looking down)**: the image is used as it is.
+- **Below the plate (inverted, looking up through the bottom)**: the camera sees the plate
+  mirrored left-right, and WellScan mirrors it back.
+
+Stitched wells and the overview are always shown as seen from above, with A1 at the top left.
+*Image rotation* and *Mirror horizontally* only correct how the camera is mounted.
+
+To check the settings, open Live view and jog the stage. Moving to a higher column should
+move the image content left, and moving to a higher row should move it up. If the content
+moves the wrong way, first check the stage calibration: teach A1, A12 and H1. Only then
+adjust the rotation or mirror.
 ## Workflow (GUI tabs)
 
 ### 1 · Plate & optics

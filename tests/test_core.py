@@ -169,3 +169,15 @@ def test_stitch_exact_positions(tmp_path):
     import tifffile
     e = _err_vs_truth(tifffile.imread(out[1]), proj, truth, x0, y0, pix_um, well="A2")
     assert e < 2.0
+
+
+def test_camera_side_orientation():
+    import numpy as np
+    from wellscan.core.optics import OpticsDef
+    img = np.arange(6).reshape(2, 3)
+    assert (OpticsDef().orient(img) == img).all()
+    assert (OpticsDef(camera_side="bottom").orient(img) == img[:, ::-1]).all()
+    # mounting mirror and bottom view cancel out
+    assert (OpticsDef(camera_side="bottom", mirror=True).orient(img) == img).all()
+    # old projects without the field load as "top"
+    assert OpticsDef.from_dict({"rot90": 1}).camera_side == "top"
