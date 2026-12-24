@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
-from typing import List
+from typing import Dict, List
 
 from .calibration import StageCalibration
 from .optics import OpticsDef
@@ -124,6 +124,51 @@ class StitchSettings:
 
 
 @dataclass
+class ExperimentSettings:
+    """Time-lapse: the whole scan is repeated every interval_min for duration_h."""
+    name: str = ""                    # experiment folder name ("" = date/time)
+    interval_min: float = 30.0        # start-to-start time between time points
+    duration_h: float = 24.0          # total length; time points = duration / interval + 1
+    start_delay_min: float = 0.0      # wait before the first time point
+    trigger: str = "mcu_serial"       # mcu_serial: PC sends 'S' to the MCU | manual: START button
+                                      # | simulate: PC moves the stage and fires software triggers
+    mcu_port: str = ""
+    mcu_baud: int = 115200
+    stitch_each: bool = True          # stitch every time point as soon as it is acquired
+    delete_tiles: bool = False        # delete the raw tiles once a time point stitched successfully
+    stamp_elapsed: bool = True        # time stamp "T+hh:mm" on videos / stamped images
+    stamp_clock: bool = False         # date + clock time of the time point
+    stamp_name: bool = True           # well name (or location)
+    stamp_position: str = "top-left"  # top-left | top-right | bottom-left | bottom-right
+    stamp_size_pct: float = 4.0       # text height in % of the image height
+    save_stamped: bool = False        # also save a time-stamped JPEG of every well per time point
+    make_videos: bool = True          # create videos when the experiment ends
+    video_fps: float = 10.0
+    video_well_px: int = 720          # per-well video frame size
+    video_plate_px: int = 200         # size of one well in the whole-plate video
+    video_per_well: bool = True
+    video_plate: bool = True
+    video_format: str = "mp4"         # mp4 (mp4v) | avi (MJPG)
+    well_names: Dict[str, str] = field(default_factory=dict)   # "A1" -> "control 1"
+
+    def n_timepoints(self) -> int:
+        if self.interval_min <= 0:
+            return 1
+        return int(self.duration_h * 60.0 / self.interval_min + 1e-9) + 1
+
+    def label(self, well: str) -> str:
+        return (self.well_names.get(well) or "").strip() or well
+
+    @staticmethod
+    def from_dict(d: dict) -> "ExperimentSettings":
+        d = dict(d or {})
+        names = {str(k).upper(): str(v) for k, v in (d.pop("well_names", None) or {}).items() if str(v).strip()}
+        e = _load(ExperimentSettings, d)
+        e.well_names = names
+        return e
+
+
+@dataclass
 class Project:
     plate: PlateDef = field(default_factory=PlateDef)
     optics: OpticsDef = field(default_factory=OpticsDef)
@@ -133,6 +178,7 @@ class Project:
     camera: CameraSettings = field(default_factory=CameraSettings)
     stitch: StitchSettings = field(default_factory=StitchSettings)
     wheel: FilterWheelSettings = field(default_factory=FilterWheelSettings)
+    experiment: ExperimentSettings = field(default_factory=ExperimentSettings)
 
     def to_dict(self) -> dict:
         return {
@@ -145,6 +191,7 @@ class Project:
             "camera": asdict(self.camera),
             "stitch": asdict(self.stitch),
             "wheel": self.wheel.to_dict(),
+            "experiment": asdict(self.experiment),
         }
 
     @staticmethod
@@ -158,6 +205,7 @@ class Project:
             camera=_load(CameraSettings, d.get("camera")),
             stitch=_load(StitchSettings, d.get("stitch")),
             wheel=FilterWheelSettings.from_dict(d.get("wheel")),
+            experiment=ExperimentSettings.from_dict(d.get("experiment")),
         )
 
     def save(self, path: str | Path) -> None:

@@ -35,13 +35,17 @@ class RunCancelled(Exception):
 class MultiPassRun:
     def __init__(self, stage, wheel, camera, project: Project, points: List[ScanPoint], run_dir: Path,
                  on_frame=None, on_done: Optional[Callable[[int, int], None]] = None,
-                 on_status: Optional[Callable[[str], None]] = None, simulate_mcu: bool = False):
+                 on_status: Optional[Callable[[str], None]] = None, simulate_mcu: bool = False,
+                 start_mcu: Optional[Callable[[], None]] = None):
         self.stage, self.wheel, self.camera = stage, wheel, camera
         self.project, self.points = project, points
         self.frames: List[Frame] = build_frames(points, project.wheel)
         self.on_status = on_status or (lambda s: None)
         self.on_done = on_done
         self.simulate = simulate_mcu
+        self.start_mcu = start_mcu      # called once, right after the first pass is armed
+        if simulate_mcu and project.wheel.mode == "per_position":
+            raise ValueError("Simulation is not available with the wheel on the stage controller")
         self.cancel_event = threading.Event()
         self.error: Optional[str] = None
         self.acq = AcquisitionRun(camera, project, points, run_dir, on_frame=on_frame, frames=self.frames)
@@ -104,27 +108,37 @@ class MultiPassRun:
                 time.sleep(0.005)
 
     def _run(self):
-        chans = self.project.wheel.active_channels()
-        n = len(self.points)
+        """per_pass: one pass per channel (PC changes the filter in between).
+        none / per_position: one pass; the stored stream does everything."""
+        wheel = self.project.wheel
+        chans = wheel.active_channels() if wheel.mode == "per_pass" else [None]
+        target = 0
         try:
             for ci, ch in enumerate(chans):
                 self._check()
-                self.on_status(f"Pass {ci + 1}/{len(chans)}: {ch.name} (filter {ch.filter_index})")
-                log.info("Pass %d/%d: channel %s, filter %d, exposure %.0f us",
-                         ci + 1, len(chans), ch.name, ch.filter_index, ch.exposure_us)
                 if not self.simulate:
                     self._wait_stage_idle()
-                self.wheel.move_to(ch.filter_index)
-                if self.project.wheel.settle_ms > 0:
-                    time.sleep(self.project.wheel.settle_ms / 1000.0)
-                self.camera.set_exposure_gain(ch.exposure_us, ch.gain_db)
-                if self.simulate:
-                    self._simulated_pass((ci + 1) * n)
-                    self._wait_frames((ci + 1) * n, 10)
+                if ch is not None:
+                    self.on_status(f"Pass {ci + 1}/{len(chans)}: {ch.name} (filter {ch.filter_index})")
+                    log.info("Pass %d/%d: channel %s, filter %d, exposure %.0f us",
+                             ci + 1, len(chans), ch.name, ch.filter_index, ch.exposure_us)
+                    self.wheel.move_to(ch.filter_index)
+                    if wheel.settle_ms > 0:
+                        time.sleep(wheel.settle_ms / 1000.0)
+                    self.camera.set_exposure_gain(ch.exposure_us, ch.gain_db)
+                    target += len(self.points)
                 else:
-                    self.stage.arm()
-                    self._wait_frames((ci + 1) * n, self.project.wheel.pass_timeout_s)
-            self.on_status(f"All {len(chans)} passes done")
+                    self.on_status("Scanning")
+                    target = len(self.frames)
+                if self.simulate:
+                    self._simulated_pass(target)
+                    self._wait_frames(target, 10)
+                else:
+                    self.stage.arm(wheel if wheel.mode == "per_position" else None)
+                    if ci == 0 and self.start_mcu is not None:
+                        self.start_mcu()
+                    self._wait_frames(target, wheel.pass_timeout_s)
+            self.on_status(f"All {len(chans)} passes done" if len(chans) > 1 else "Scan done")
         except RunCancelled:
             self.error = "cancelled"
             self.on_status("Run cancelled")

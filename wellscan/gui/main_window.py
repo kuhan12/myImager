@@ -22,6 +22,7 @@ from .tab_plate import PlateTab
 from .tab_program import ProgramTab
 from .tab_stage import StageTab
 from .tab_stitch import StitchTab
+from .tab_experiment import ExperimentTab
 from .widgets import LogView, QtLogHandler
 
 log = logging.getLogger("wellscan")
@@ -61,15 +62,17 @@ class MainWindow(QMainWindow):
         self.program_tab = ProgramTab(self)
         self.camera_tab = CameraTab(self)
         self.stitch_tab = StitchTab(self)
+        self.experiment_tab = ExperimentTab(self)
         self.tabs.addTab(self.plate_tab, "1 · Plate && optics")
         self.tabs.addTab(self.stage_tab, "2 · Stage && calibration")
         self.tabs.addTab(self.filters_tab, "3 · Filters && channels")
         self.tabs.addTab(self.program_tab, "4 · Program Zaber")
         self.tabs.addTab(self.camera_tab, "5 · Camera && acquisition")
         self.tabs.addTab(self.stitch_tab, "6 · Stitch")
+        self.tabs.addTab(self.experiment_tab, "7 · Time-lapse experiment")
         self.setCentralWidget(self.tabs)
         self.all_tabs = [self.plate_tab, self.stage_tab, self.filters_tab, self.program_tab, self.camera_tab,
-                         self.stitch_tab]
+                         self.stitch_tab, self.experiment_tab]
 
         self.stage_status = QLabel("Stage: disconnected")
         self.cam_status = QLabel("Camera: closed")
@@ -175,6 +178,7 @@ class MainWindow(QMainWindow):
         self.filters_tab.refresh(p, self.points, self.frames)
         self.camera_tab.update_channel_mode(p)
         self.program_tab.refresh(p, self.points)
+        self.experiment_tab.refresh(p, self.points, self.frames)
         self._update_title()
 
     def _stage_moved(self, x, y):
@@ -251,6 +255,14 @@ class MainWindow(QMainWindow):
             ev.ignore()
             return
         QSettings("WellScan", "WellScan").setValue("geometry", self.saveGeometry())
+        if self.experiment_tab.run is not None and self.experiment_tab.run.active and QMessageBox.question(
+                self, "WellScan", "A time-lapse experiment is running. Stop it and quit?") != QMessageBox.Yes:
+            ev.ignore()
+            return
+        try:
+            self.experiment_tab.shutdown()
+        except Exception:
+            pass
         try:
             self.camera_tab.stop_acq()
             self.camera.close()

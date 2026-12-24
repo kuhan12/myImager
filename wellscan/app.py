@@ -6,6 +6,7 @@
     wellscan arm project.wsp         start the stored sequence (controller then waits for the MCU)
     wellscan points project.wsp      print / export the coordinate table (CSV)
     wellscan stitch RUN_DIR          stitch an acquisition run folder
+    wellscan videos EXP_DIR          time-lapse videos of an experiment folder
     wellscan devices                 list Basler cameras and serial ports
     wellscan selftest                check every component and open a test window (troubleshooting)
     wellscan pylondiag               find out why the Basler pylon library does not load
@@ -20,7 +21,7 @@ import csv
 import logging
 import sys
 
-COMMANDS = ("program", "arm", "points", "stitch", "devices")
+COMMANDS = ("program", "arm", "points", "stitch", "videos", "devices")
 
 
 def log_path():
@@ -78,6 +79,8 @@ def _cli(argv):
     s.add_argument("--wells", help="comma separated, default all")
     s.add_argument("--no-refine", action="store_true")
     s.add_argument("--scale", type=float)
+    s = sub.add_parser("videos", help="time-lapse videos of an experiment folder")
+    s.add_argument("experiment_dir")
     sub.add_parser("devices")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -88,6 +91,12 @@ def _cli(argv):
         cams = BaslerCamera.list_devices()
         print("Basler cameras:", *(f"  {c[0]}" for c in cams) or ["  (none)"], sep="\n")
         print("Serial ports:", *(f"  {p}" for p in list_serial_ports()) or ["  (none)"], sep="\n")
+        return 0
+
+    if a.cmd == "videos":
+        from .core.timelapse import make_videos
+        files = make_videos(a.experiment_dir, progress=lambda k, n, s: print(f"\r{k}/{n} {s}   ", end=""))
+        print(f"\n{len(files)} videos written")
         return 0
 
     if a.cmd == "stitch":

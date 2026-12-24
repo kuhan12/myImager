@@ -218,6 +218,50 @@ C × Y × X, channel names as labels). If stage repeatability between passes is 
 
 Headless: `WellScan stitch <run_dir> [--wells A1,B2] [--scale 0.5] [--no-refine]`.
 
+### 7 · Time-lapse experiment
+Repeat the plate scan every *interval* for a given *duration*, stitch every time point, and make videos.
+
+**Well names.** Type a name into any well of the plate grid; a well left empty uses its location (shown in
+grey) as name. Ctrl+V pastes a block copied from Excel; *Import/Export CSV* uses `well,name` lines (or a grid
+with 1..12 as the header row). The names are saved in the project and used in the time stamp and the video file
+names (`A1_Control.mp4`). The stitched images keep the location as file name (`A1.tif`), so analysis scripts
+stay simple.
+
+**Duration.** *Duration* (h) and *Interval* (minutes, start to start) give the number of time points
+(`duration / interval + 1`, the first one at T+0). *Start delay* waits before the first one. The tab shows the
+estimated scan time and disk use; if one scan takes longer than the interval, the next time point starts
+immediately after it (late, and logged).
+
+**Trigger.**
+- *MCU via USB serial* (normal): program the XY sequence once (Program tab ①). At every time point the PC
+  arms the stored sequence and sends `S` to the MCU; when all frames are in, it sends `X` so the MCU does not
+  wait 60 s for another pass. Close the Arduino serial monitor: only one program can use the port.
+- *MCU START button*: the PC arms and asks you to press START (for a few time points).
+- *Simulate*: no MCU; the PC moves the stage and uses software triggers (tests).
+
+The camera, stage, and filter wheel (one pass per channel) must be connected; all filter modes work.
+
+**After every time point** (in the background, so the next time point is never delayed): stitch all wells,
+optionally save time-stamped JPEG copies (`stitched/stamped/`), and optionally **delete the raw tiles**. Tiles
+are only deleted when every well of that time point stitched; deleted time points cannot be re-stitched.
+
+**Time stamp**: elapsed time `T+hh:mm` (`T+1d 02:30` after a day), date/clock time, and well name, in a
+chosen corner and size. The stamp is drawn on video frames and JPEG copies, never into the stitched TIFFs
+(those stay measurement data).
+
+**Videos** (made when the experiment ends or is stopped): one video per well and one whole-plate video with all
+scanned wells in plate layout. MP4 (mp4v) or AVI (MJPG); the frame rate is the playback speed. 16-bit images
+use a fixed brightness scale per well, so videos don't flicker. *Make videos from an experiment folder…*
+rebuilds them later with the current names, stamp, and video settings (e.g. after renaming wells).
+Headless: `WellScan videos <experiment_dir>`.
+
+Folder layout:
+```
+<output>/<experiment>/experiment.json      settings, well names, start/end of every time point
+<output>/<experiment>/t0000/ t0001/ …      one run folder per time point (manifest, tiles, stitched/)
+<output>/<experiment>/videos/              A1_Control.mp4 … plate.mp4  (multi-channel: videos/<channel>/)
+```
+
 ## MCU
 
 `mcu/wellscan_mcu/wellscan_mcu.ino` is a reference sequencer (Arduino API, easy to port). It implements the handshake above,
@@ -246,9 +290,10 @@ optocouplers as needed, and connect the IO grounds as the manuals describe.
 ```
 wellscan/core/      plate geometry, optics, calibration, scan planning, project file, stitching  (no hardware)
 wellscan/hw/        Zaber stage + filter wheel (zaber-motion), Basler camera + sequencer (pypylon),
-                    acquisition writer, multi-pass (one pass per channel) runner
+                    acquisition writer, multi-pass (one pass per channel) runner, MCU serial link,
+                    time-lapse runner
 wellscan/gui/       PySide6 GUI (one module per tab)
-wellscan/app.py     entry point: GUI, or CLI sub-commands program | arm | points | stitch
+wellscan/app.py     entry point: GUI, or CLI sub-commands program | arm | points | stitch | videos
 mcu/                MCU reference firmware
 build_scripts/      Nuitka build
 examples/           example projects (.wsp = JSON)
