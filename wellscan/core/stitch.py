@@ -23,7 +23,7 @@ import numpy as np
 from .plate import PlateDef, parse_well_name, well_name
 from .project import Project, StitchSettings
 from .runfile import find_image, load_image, manifest_frames, read_manifest, save_image
-from .scan import Frame, ScanPoint, selected_wells, _order_wells
+from .scan import Frame, ScanPoint, selected_wells, order_wells
 
 
 @dataclass
@@ -329,7 +329,7 @@ def stitch_run(run_dir: str | Path, out_dir: str | Path | None = None,
     if wells:
         wl = [parse_well_name(w) for w in wells]
     else:
-        wl = _order_wells(project.plate, selected_wells(project.plate, project.scan), project.scan.well_order)
+        wl = order_wells(project.plate, selected_wells(project.plate, project.scan), project.scan)
     ext = "png" if st.output_format == "png" else "tif"
     results: List[Path] = []
     thumbs: Dict[int, Dict[Tuple[int, int], np.ndarray]] = {ci: {} for ci in chans}

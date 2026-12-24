@@ -136,7 +136,20 @@ adjust the rotation or mirror.
     margin) with at least the requested overlap. Tiles that miss a round well are skipped.
   * *Area grid*: when one FOV covers several wells (low magnification, typical for 384), a single grid covers the
     selected wells and the stitcher cuts out each well.
-  * Click or drag on the plate preview to choose wells. The preview shows tiles, the serpentine path and the live camera position.
+  * Click or drag on the plate preview to choose wells. The preview shows tiles, the scan path, the visiting
+    order number in every well, and the live camera position.
+  * **Well order** (the order the stage visits the wells):
+    * *Rows* (Z: A1→A12, B1→B12 …) or *Columns* (N: A1→H1, A2→H2 …), each also *serpentine* (every second
+      line reversed, shortest path).
+    * *Blocks of wells*: the plate is cut into blocks of *W columns × H rows*. Blocks are visited in the *block
+      order*, and the wells inside each block in the *order inside block*. Example: 4 × 2 with Z/Z gives
+      A1 A2 A3 A4 B1 B2 B3 B4 → A5 … B8 → A9 … B12 → C1 … ; 4 × 1 gives A1–A4 → A5–A8 → A9–A12 → B1–B4 ….
+    * *Custom list*: wells in the order you write them, e.g. `A1-A4, A5-A8, B1-B4`. `A1-A4` runs along a row,
+      `A1-H1` down a column, `A4-A1` backwards, `C3-D6` is a rectangle (row by row). Selected wells that are not
+      listed follow at the end, row by row; listed wells that are not selected are skipped.
+  * **Tile order in well**: the same four line patterns for the tiles inside each well (or the area grid).
+  * The order only changes the stage path. Stitching does not depend on it, but the stored Zaber sequence does:
+    **re-program the controller (Program tab ①) after changing the order.**
 
 ### 2 · Stage & calibration
 Connect (serial port, device address, axis numbers for X and Y). Then **Home**, jog, and **read the travel limits**.

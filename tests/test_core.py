@@ -181,3 +181,26 @@ def test_camera_side_orientation():
     assert (OpticsDef(camera_side="bottom", mirror=True).orient(img) == img).all()
     # old projects without the field load as "top"
     assert OpticsDef.from_dict({"rot90": 1}).camera_side == "top"
+
+
+def test_well_orders():
+    from wellscan.core.plate import PlateDef, well_name
+    from wellscan.core.scan import ScanSettings, order_wells, plan_scan
+    from wellscan.core.optics import OpticsDef
+    p = PlateDef()
+    names = lambda s: [well_name(*w) for w in order_wells(p, p.all_wells(), s)]
+    b = names(ScanSettings(well_order="blocks", block_cols=4, block_rows=2))
+    assert b[:12] == ["A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4", "A5", "A6", "A7", "A8"]
+    assert b[24:28] == ["C1", "C2", "C3", "C4"] and len(b) == 96
+    b = names(ScanSettings(well_order="blocks", block_cols=4, block_rows=2, block_order="cols",
+                           in_block_order="cols_serpentine"))
+    assert b[:10] == ["A1", "B1", "B2", "A2", "A3", "B3", "B4", "A4", "C1", "D1"]
+    c = names(ScanSettings(well_order="custom", custom_order="A4-A1, H1-G1, C3-D4"))
+    assert c[:10] == ["A4", "A3", "A2", "A1", "H1", "G1", "C3", "C4", "D3", "D4"]
+    assert len(c) == 96 and c[10] == "A5"
+    with pytest.raises(ValueError):
+        names(ScanSettings(well_order="custom", custom_order="A1-Z99"))
+    s = ScanSettings(selected=["A1"], tile_order="rows")
+    pts = plan_scan(p, OpticsDef(magnification=10), s)
+    rows = [(q.tile_row, q.tile_col) for q in pts]
+    assert rows == sorted(rows)            # raster: no serpentine reversal

@@ -4,7 +4,7 @@ from __future__ import annotations
 import copy
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QLineEdit, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
                                QPushButton, QScrollArea, QSplitter, QVBoxLayout, QWidget)
 
 from ..core.plate import PRESETS, PlateDef
@@ -22,8 +22,10 @@ SIDE_HELP = {
 SCALE_MODES = [("Optical magnification", "magnification"),
                ("Lens: focal length + object distance", "lens"),
                ("Measured µm / pixel", "measured")]
-ORDERS = [("Rows, serpentine", "rows_serpentine"), ("Rows, left->right", "rows"),
-          ("Columns, serpentine", "cols_serpentine"), ("Columns, top->bottom", "cols")]
+ORDERS = [("Rows, serpentine", "rows_serpentine"), ("Rows, left->right (Z)", "rows"),
+          ("Columns, serpentine", "cols_serpentine"), ("Columns, top->bottom (N)", "cols"),
+          ("Blocks of wells", "blocks"), ("Custom list", "custom")]
+LINE_ORDERS = ORDERS[:4]
 MODES = [("Tile grid per well", "per_well"), ("Area grid over selected wells", "area")]
 
 
@@ -125,6 +127,22 @@ class PlateTab(QWidget):
         self.order = QComboBox()
         for t, _ in ORDERS:
             self.order.addItem(t)
+        self.blk_w = ispin(1, 48, 4, " cols")
+        self.blk_h = ispin(1, 32, 2, " rows")
+        self.blk_order = QComboBox()
+        self.in_blk = QComboBox()
+        for t, _ in LINE_ORDERS:
+            self.blk_order.addItem(t)
+            self.in_blk.addItem(t)
+        self.custom = QLineEdit()
+        self.custom.setPlaceholderText("e.g. A1-A4, B1-B4, A5-A8, B5-B8")
+        self.custom.setToolTip("Wells in visiting order, separated by commas.\n"
+                               "A1-A4 runs along a row, A1-H1 down a column, A4-A1 backwards;\n"
+                               "C3-D6 is a rectangle (row by row).\n"
+                               "Selected wells that are not listed are scanned afterwards, row by row.")
+        self.tile_order = QComboBox()
+        for t, _ in LINE_ORDERS:
+            self.tile_order.addItem(t)
         self.skip = QCheckBox("Skip tiles that miss the well")
         bl = QHBoxLayout()
         for text, fn in (("All", lambda: self.preview.set_all(True)),
@@ -137,6 +155,13 @@ class PlateTab(QWidget):
         f.addRow("Min. overlap", self.overlap)
         f.addRow("Margin around well", self.margin)
         f.addRow("Well order", self.order)
+        self._blk_pair = _pair(self.blk_w, self.blk_h)
+        f.addRow("Block size", self._blk_pair)
+        f.addRow("Block order", self.blk_order)
+        f.addRow("Order inside block", self.in_blk)
+        f.addRow("Custom order", self.custom)
+        f.addRow("Tile order in well", self.tile_order)
+        self._scan_form = f
         f.addRow("", self.skip)
         f.addRow("Select wells", bl)
         col.addWidget(g)
@@ -179,9 +204,11 @@ class PlateTab(QWidget):
             w.valueChanged.connect(self._edited)
         for w in (self.pitch_x, self.pitch_y, self.a1_x, self.a1_y, self.well_size, self.length, self.width,
                   self.pixel_um, self.mag, self.focal, self.obj_dist, self.meas, self.fine, self.overlap,
-                  self.margin):
+                  self.margin, self.blk_w, self.blk_h):
             w.valueChanged.connect(self._edited)
-        for w in (self.shape, self.binning, self.scale_mode, self.side, self.rot, self.mode, self.order):
+        self.custom.editingFinished.connect(self._edited)
+        for w in (self.shape, self.binning, self.scale_mode, self.side, self.rot, self.mode, self.order,
+                  self.blk_order, self.in_blk, self.tile_order):
             w.currentIndexChanged.connect(self._edited)
         for w in (self.mirror, self.skip):
             w.toggled.connect(self._edited)
@@ -210,7 +237,14 @@ class PlateTab(QWidget):
             self.fine.setValue(o.fine_angle_deg)
             self.mode.setCurrentIndex([m for _, m in MODES].index(s.mode))
             self.overlap.setValue(s.overlap_pct); self.margin.setValue(s.margin_mm)
-            self.order.setCurrentIndex([m for _, m in ORDERS].index(s.well_order))
+            orders = [m for _, m in ORDERS]
+            self.order.setCurrentIndex(orders.index(s.well_order) if s.well_order in orders else 0)
+            lines = [m for _, m in LINE_ORDERS]
+            self.blk_w.setValue(s.block_cols); self.blk_h.setValue(s.block_rows)
+            self.blk_order.setCurrentIndex(lines.index(s.block_order) if s.block_order in lines else 1)
+            self.in_blk.setCurrentIndex(lines.index(s.in_block_order) if s.in_block_order in lines else 1)
+            self.tile_order.setCurrentIndex(lines.index(s.tile_order) if s.tile_order in lines else 0)
+            self.custom.setText(s.custom_order)
             self.skip.setChecked(s.skip_outside_tiles)
         finally:
             self._loading = False
@@ -237,6 +271,11 @@ class PlateTab(QWidget):
         s.mode = MODES[self.mode.currentIndex()][1]
         s.overlap_pct, s.margin_mm = self.overlap.value(), self.margin.value()
         s.well_order = ORDERS[self.order.currentIndex()][1]
+        s.block_cols, s.block_rows = self.blk_w.value(), self.blk_h.value()
+        s.block_order = LINE_ORDERS[self.blk_order.currentIndex()][1]
+        s.in_block_order = LINE_ORDERS[self.in_blk.currentIndex()][1]
+        s.tile_order = LINE_ORDERS[self.tile_order.currentIndex()][1]
+        s.custom_order = self.custom.text().strip()
         s.skip_outside_tiles = self.skip.isChecked()
 
     # ------------------------------------------------------------------ events
@@ -277,6 +316,11 @@ class PlateTab(QWidget):
         for w, show in ((self.mag, mode == "magnification"), (self.focal, mode == "lens"),
                         (self.obj_dist, mode == "lens"), (self.meas, mode == "measured")):
             f.setRowVisible(w, show)
+        order = ORDERS[self.order.currentIndex()][1]
+        g = self._scan_form
+        for w in (self._blk_pair, self.blk_order, self.in_blk):
+            g.setRowVisible(w, order == "blocks")
+        g.setRowVisible(self.custom, order == "custom")
         self.side_info.setText(SIDE_HELP[CAMERA_SIDES[self.side.currentIndex()][1]])
 
     def refresh(self, project, points, summary: str):

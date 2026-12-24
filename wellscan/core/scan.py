@@ -20,7 +20,14 @@ class ScanSettings:
     mode: str = "per_well"
     overlap_pct: float = 15.0          # minimum overlap between neighbour tiles
     margin_mm: float = 0.2             # extra border imaged around each well
-    well_order: str = "rows_serpentine"  # rows_serpentine | rows | cols_serpentine | cols
+    # well visiting order: rows_serpentine | rows | cols_serpentine | cols | blocks | custom
+    well_order: str = "rows_serpentine"
+    block_cols: int = 4                # "blocks": block size in wells (columns x rows)
+    block_rows: int = 2
+    block_order: str = "rows"          # order of the blocks on the plate (same choices as LINE_ORDERS)
+    in_block_order: str = "rows"       # order of the wells inside a block
+    custom_order: str = ""             # "custom": e.g. "A1-A4, B1-B4, A5-A8, B5-B8"; unlisted wells follow
+    tile_order: str = "rows_serpentine"  # tiles inside a well / area grid (LINE_ORDERS)
     skip_outside_tiles: bool = True    # drop tiles that miss a round well entirely
     selected: List[str] = field(default_factory=list)  # empty -> all wells
 
@@ -61,39 +68,86 @@ def tile_offsets(extent: float, fov: float, overlap_pct: float) -> List[float]:
     return [start + i * step for i in range(n)]
 
 
-def _order_wells(plate: PlateDef, wells: List[Tuple[int, int]], order: str) -> List[Tuple[int, int]]:
-    wells = sorted(set(wells))
-    if order.startswith("rows"):
-        groups = {}
-        for r, c in wells:
-            groups.setdefault(r, []).append((r, c))
-        out = []
-        for i, r in enumerate(sorted(groups)):
-            g = sorted(groups[r], key=lambda w: w[1])
-            if order == "rows_serpentine" and i % 2:
-                g.reverse()
-            out += g
-        return out
+LINE_ORDERS = ("rows_serpentine", "rows", "cols_serpentine", "cols")
+
+
+def _line_order(cells: List[Tuple[int, int]], order: str) -> List[Tuple[int, int]]:
+    """Order (row, col) cells line by line: rows (Z) or columns (N), optionally serpentine."""
+    by_cols = order.startswith("cols")
     groups = {}
-    for r, c in wells:
-        groups.setdefault(c, []).append((r, c))
+    for r, c in set(cells):
+        groups.setdefault(c if by_cols else r, []).append((r, c))
     out = []
-    for i, c in enumerate(sorted(groups)):
-        g = sorted(groups[c], key=lambda w: w[0])
-        if order == "cols_serpentine" and i % 2:
+    for i, k in enumerate(sorted(groups)):
+        g = sorted(groups[k], key=lambda w: w[0] if by_cols else w[1])
+        if order.endswith("serpentine") and i % 2:
             g.reverse()
         out += g
     return out
 
 
-def _serpentine_grid(xs: List[float], ys: List[float]):
-    """Yield (tile_row, tile_col, dx, dy) in serpentine order."""
-    for ri, dy in enumerate(ys):
-        cols = list(enumerate(xs))
-        if ri % 2:
-            cols.reverse()
-        for ci, dx in cols:
-            yield ri, ci, dx, dy
+def parse_well_list(text: str, plate: PlateDef) -> List[Tuple[int, int]]:
+    """'A1-A4, B1, A5-H5, C3-D6' -> wells in the written order. A range along one row or one column
+    is walked from its first to its last well (so 'A4-A1' runs backwards); any other range is a
+    rectangle, walked row by row."""
+    from .plate import parse_well_name
+    out: List[Tuple[int, int]] = []
+    for part in text.replace(";", ",").replace("\n", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            if "-" in part:
+                a, b = (parse_well_name(x) for x in part.split("-", 1))
+            else:
+                a = b = parse_well_name(part)
+        except (ValueError, IndexError):
+            raise ValueError(f"Custom well order: cannot read '{part}'")
+        for r, c in (a, b):
+            if not (0 <= r < plate.rows and 0 <= c < plate.cols):
+                raise ValueError(f"Custom well order: '{part}' is outside the {plate.rows}x{plate.cols} plate")
+        (r0, c0), (r1, c1) = a, b
+        if r0 == r1 or c0 == c1:
+            n = max(abs(r1 - r0), abs(c1 - c0))
+            sr, sc = (r1 > r0) - (r1 < r0), (c1 > c0) - (c1 < c0)
+            out += [(r0 + i * sr, c0 + i * sc) for i in range(n + 1)]
+        else:
+            out += [(r, c) for r in range(min(r0, r1), max(r0, r1) + 1)
+                    for c in range(min(c0, c1), max(c0, c1) + 1)]
+    return out
+
+
+def order_wells(plate: PlateDef, wells: List[Tuple[int, int]], scan: "ScanSettings") -> List[Tuple[int, int]]:
+    wells = sorted(set(wells))
+    order = scan.well_order
+    if order in LINE_ORDERS:
+        return _line_order(wells, order)
+    if order == "blocks":
+        bw, bh = max(1, scan.block_cols), max(1, scan.block_rows)
+        blocks = {}
+        for r, c in wells:
+            blocks.setdefault((r // bh, c // bw), []).append((r, c))
+        out = []
+        for key in _line_order(list(blocks), scan.block_order):
+            out += _line_order(blocks[key], scan.in_block_order)
+        return out
+    if order == "custom":
+        sel = set(wells)
+        out, seen = [], set()
+        for w in parse_well_list(scan.custom_order, plate):
+            if w in sel and w not in seen:
+                out.append(w)
+                seen.add(w)
+        return out + _line_order([w for w in wells if w not in seen], "rows")
+    raise ValueError(f"Unknown well order '{order}'")
+
+
+def _tile_grid(xs: List[float], ys: List[float], order: str = "rows_serpentine"):
+    """Yield (tile_row, tile_col, dx, dy) in the chosen tile order."""
+    cells = _line_order([(ri, ci) for ri in range(len(ys)) for ci in range(len(xs))],
+                        order if order in LINE_ORDERS else "rows_serpentine")
+    for ri, ci in cells:
+        yield ri, ci, xs[ci], ys[ri]
 
 
 def _tile_hits_well(plate: PlateDef, cx: float, cy: float, tx: float, ty: float,
@@ -126,7 +180,7 @@ def selected_wells(plate: PlateDef, scan: ScanSettings) -> List[Tuple[int, int]]
 def plan_scan(plate: PlateDef, optics: OpticsDef, scan: ScanSettings,
               calib: Optional[StageCalibration] = None) -> List[ScanPoint]:
     fw, fh = optics.fov_mm()
-    wells = _order_wells(plate, selected_wells(plate, scan), scan.well_order)
+    wells = order_wells(plate, selected_wells(plate, scan), scan)
     pts: List[ScanPoint] = []
     cover = plate.well_size + 2 * scan.margin_mm
 
@@ -135,7 +189,7 @@ def plan_scan(plate: PlateDef, optics: OpticsDef, scan: ScanSettings,
         ys = tile_offsets(cover, fh, scan.overlap_pct)
         for (r, c) in wells:
             cx, cy = plate.well_center(r, c)
-            for tr, tc, dx, dy in _serpentine_grid(xs, ys):
+            for tr, tc, dx, dy in _tile_grid(xs, ys, scan.tile_order):
                 tx, ty = cx + dx, cy + dy
                 if scan.skip_outside_tiles and not _tile_hits_well(plate, cx, cy, tx, ty, fw, fh):
                     continue
@@ -149,7 +203,7 @@ def plan_scan(plate: PlateDef, optics: OpticsDef, scan: ScanSettings,
         mx, my = (x0 + x1) / 2, (y0 + y1) / 2
         xs = tile_offsets(x1 - x0, fw, scan.overlap_pct)
         ys = tile_offsets(y1 - y0, fh, scan.overlap_pct)
-        for tr, tc, dx, dy in _serpentine_grid(xs, ys):
+        for tr, tc, dx, dy in _tile_grid(xs, ys, scan.tile_order):
             tx, ty = mx + dx, my + dy
             if scan.skip_outside_tiles and not any(
                     _tile_hits_well(plate, *plate.well_center(r, c), tx, ty, fw, fh)

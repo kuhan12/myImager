@@ -12,7 +12,7 @@ from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPainterPath,
 from PySide6.QtWidgets import (QDoubleSpinBox, QPlainTextEdit, QSpinBox, QWidget)
 
 from ..core.optics import OpticsDef
-from ..core.plate import PlateDef, well_name
+from ..core.plate import PlateDef, parse_well_name, well_name
 from ..core.scan import ScanPoint
 
 
@@ -224,6 +224,21 @@ class PlatePreview(QWidget):
             for pnt in self.points:
                 a = self.to_px(pnt.plate_x - fw / 2, pnt.plate_y - fh / 2)
                 qp.drawRect(QRectF(a.x(), a.y(), fw * s, fh * s))
+        # visiting order of the wells (number in every scanned well, when there is room)
+        if self.points and d >= 14:
+            order = {}
+            for pnt in self.points:
+                if pnt.well and pnt.well not in order:
+                    order[pnt.well] = len(order) + 1
+            f2 = qp.font()
+            f2.setPointSizeF(max(5.0, min(10.0, d * 0.3)))
+            f2.setBold(True)
+            qp.setFont(f2)
+            qp.setPen(QColor("#ffffff"))
+            for name, k in order.items():
+                pt = self.to_px(*p.well_center(*parse_well_name(name)))
+                qp.drawText(QRectF(pt.x() - d / 2, pt.y() - d / 2, d, d), Qt.AlignCenter, str(k))
+            qp.setFont(f)
         if self.show_path and len(self.points) > 1:
             path = QPainterPath(self.to_px(self.points[0].plate_x, self.points[0].plate_y))
             for pnt in self.points[1:]:
