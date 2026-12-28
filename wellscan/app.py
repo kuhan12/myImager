@@ -6,6 +6,7 @@
     wellscan arm project.wsp         start the stored sequence (controller then waits for the MCU)
     wellscan points project.wsp      print / export the coordinate table (CSV)
     wellscan stitch RUN_DIR          stitch an acquisition run folder
+    wellscan orient RUN_DIR          detect image rotation/mirror and µm/px
     wellscan videos EXP_DIR          time-lapse videos of an experiment folder
     wellscan devices                 list Basler cameras and serial ports
     wellscan selftest                check every component and open a test window (troubleshooting)
@@ -21,7 +22,7 @@ import csv
 import logging
 import sys
 
-COMMANDS = ("program", "arm", "points", "stitch", "videos", "devices")
+COMMANDS = ("program", "arm", "points", "stitch", "videos", "orient", "devices")
 
 
 def log_path():
@@ -79,6 +80,9 @@ def _cli(argv):
     s.add_argument("--wells", help="comma separated, default all")
     s.add_argument("--no-refine", action="store_true")
     s.add_argument("--scale", type=float)
+    s = sub.add_parser("orient", help="detect image rotation/mirror and µm/px from a run")
+    s.add_argument("run_dir")
+    s.add_argument("--well")
     s = sub.add_parser("videos", help="time-lapse videos of an experiment folder")
     s.add_argument("experiment_dir")
     sub.add_parser("devices")
@@ -91,6 +95,15 @@ def _cli(argv):
         cams = BaslerCamera.list_devices()
         print("Basler cameras:", *(f"  {c[0]}" for c in cams) or ["  (none)"], sep="\n")
         print("Serial ports:", *(f"  {p}" for p in list_serial_ports()) or ["  (none)"], sep="\n")
+        return 0
+
+    if a.cmd == "orient":
+        from .core.orient_detect import detect_orientation, is_clear_winner
+        res = detect_orientation(a.run_dir, a.well)
+        b = res[0]
+        print(f"Best: Image rotation {b.rot90 * 90}° CCW, mirror {'on' if b.mirror else 'off'}"
+              + (f", measured {b.um_per_px:.3f} µm/px" if b.um_per_px else "")
+              + ("" if is_clear_winner(res) else "  (NOT a clear winner - check the result)"))
         return 0
 
     if a.cmd == "videos":

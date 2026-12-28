@@ -243,6 +243,15 @@ brightfield). The other channels reuse those positions plus their channel offset
 Output: `stitched/<channel>/A1.tif`, per-channel overviews, and `stitched/A1_channels.tif` (ImageJ/Fiji hyperstack,
 C × Y × X, channel names as labels). If stage repeatability between passes is poor, enable *Register every channel separately*.
 
+**Detect orientation from this run…** (Stitch tab) works out *Image rotation* and *Mirror* from the run itself.
+It tries all 8 settings on the tiles of one well (the one with most tiles, or the first in *Wells*) and keeps the one
+whose neighbouring tiles match. It also measures the real µm/pixel. *Apply* writes both into the project and the
+run's manifest (backup `manifest.orig.json`); then press *Stitch*. It needs the raw tiles, a few overlapping tiles,
+and some structure in the image (cells, an edge, or the well wall); a blank or saturated well gives no clear winner.
+After moving the camera (e.g. from above to below the plate), set *Camera position*, **re-teach the calibration**
+(A1, A12, H1), refocus, make a short scan of one well, and run this.
+Headless: `WellScan orient <run_dir> [--well A1]`.
+
 Headless: `WellScan stitch <run_dir> [--wells A1,B2] [--scale 0.5] [--no-refine]`.
 
 ### 7 · Time-lapse experiment

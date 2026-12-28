@@ -1,2 +1,2 @@
 """WellScan - well-plate imaging with a Zaber XY stage and a Basler camera."""
-__version__ = "1.4.0"
+__version__ = "1.5.0"

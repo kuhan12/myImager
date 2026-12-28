@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, Q
 
 from ..core.project import StitchSettings
 from ..core.runfile import MANIFEST, load_image, manifest_frames, read_manifest
+from ..core.orient_detect import detect_orientation, is_clear_winner
 from ..core.stitch import stitch_run
 from .widgets import ImageView, dspin, ispin, run_async
 
@@ -91,6 +92,12 @@ class StitchTab(QWidget):
         f.addRow(self.use_current)
         left.addWidget(g)
 
+        self.b_orient = QPushButton("Detect orientation from this run…")
+        self.b_orient.setToolTip("Tries all 8 rotation/mirror settings on the tiles of one well and picks the one\n"
+                                 "whose neighbouring tiles match. Also measures the real µm/pixel.\n"
+                                 "Needs the raw tiles, a well with several overlapping tiles and some structure.")
+        self.b_orient.clicked.connect(self.detect_orientation)
+        left.addWidget(self.b_orient)
         self.b_run = QPushButton("Stitch")
         self.b_run.setStyleSheet("font-weight:bold")
         self.b_cancel = QPushButton("Cancel")
@@ -218,6 +225,70 @@ class StitchTab(QWidget):
 
         run_async(work, on_done=self._done, on_error=self._err,
                   on_progress=lambda a, b, s: (self.prog.setMaximum(max(1, b)), self.prog.setValue(a)))
+
+    def detect_orientation(self):
+        run_dir = Path(self.run_dir.text().strip())
+        if not (run_dir / MANIFEST).exists():
+            QMessageBox.warning(self, "Orientation", "Choose a run folder containing manifest.json")
+            return
+        wells = [w.strip().upper() for w in self.wells.text().replace(";", ",").split(",") if w.strip()]
+        self.b_orient.setEnabled(False)
+        self.b_orient.setText("Detecting orientation …")
+
+        def done(res):
+            self.b_orient.setEnabled(True)
+            self.b_orient.setText("Detect orientation from this run…")
+            self._orientation_result(run_dir, res)
+
+        def err(msg):
+            self.b_orient.setEnabled(True)
+            self.b_orient.setText("Detect orientation from this run…")
+            QMessageBox.warning(self, "Orientation", msg)
+        run_async(detect_orientation, run_dir, wells[0] if wells else None, log=self._sig.line.emit,
+                  on_done=done, on_error=err)
+
+    def _orientation_result(self, run_dir: Path, res):
+        best = res[0]
+        project, _, _ = read_manifest(run_dir)
+        o = project.optics
+        side = "below" if o.camera_side == "bottom" else "above"
+        rows = "".join(f"<tr><td>{x.label}</td><td align=right>{x.score:.3f}</td></tr>" for x in res[:4])
+        txt = (f"<p>Camera position in this run: <b>{side} the plate</b>.<br>"
+               f"Best setting: <b>Image rotation {best.rot90 * 90}° CCW, Mirror {'on' if best.mirror else 'off'}</b>"
+               f"<br>(run used: {o.rot90 * 90}° CCW, mirror {'on' if o.mirror else 'off'})</p>"
+               f"<table cellspacing=6><tr><th align=left>setting</th><th>match score</th></tr>{rows}</table>")
+        if not is_clear_winner(res):
+            txt += ("<p style='color:#c62828'>No clear winner. The tiles may have too little structure or overlap, "
+                    "or the calibration (Stage tab) does not match where the stage really went - re-teach A1, "
+                    "A12 and H1 after moving the camera. Check a stitched result before trusting this.</p>")
+        um = best.um_per_px
+        use_um = um > 0 and abs(um / o.object_pixel_um() - 1) > 0.02
+        if use_um:
+            txt += (f"<p>Measured pixel size <b>{um:.3f} µm/px</b> (settings give {o.object_pixel_um():.3f}). "
+                    f"Apply also sets <i>Scale from = Measured µm/pixel</i>.</p>")
+        txt += "<p>Apply to the project and to this run's manifest (backup kept), then press Stitch?</p>"
+        if QMessageBox.question(self, "Orientation", txt) != QMessageBox.Yes:
+            return
+        import json
+        doc = json.loads((run_dir / MANIFEST).read_text())
+        backup = run_dir / "manifest.orig.json"
+        if not backup.exists():
+            backup.write_text((run_dir / MANIFEST).read_text())
+        for opt in (doc["project"]["optics"], None):
+            if opt is None:
+                po = self.main.project.optics
+                po.rot90, po.mirror = best.rot90, best.mirror
+                if use_um:
+                    po.scale_mode, po.measured_um_per_px = "measured", round(um, 4)
+                continue
+            opt["rot90"], opt["mirror"] = best.rot90, best.mirror
+            if use_um:
+                opt["scale_mode"], opt["measured_um_per_px"] = "measured", round(um, 4)
+        (run_dir / MANIFEST).write_text(json.dumps(doc, indent=1))
+        self.main.plate_tab.load(self.main.project)
+        self.main._schedule_replan()
+        log.info("Orientation set to %s%s (project + %s)", best.label,
+                 f", {um:.3f} µm/px" if use_um else "", run_dir / MANIFEST)
 
     def _override_manifest(self, run_dir: Path):
         import json

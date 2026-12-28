@@ -67,14 +67,23 @@ class Worker(QRunnable):
             self.signals.error.emit(f"{type(e).__name__}: {e}")
 
 
+_ACTIVE: set = set()   # running workers: without a Python reference the signals object is
+                       # garbage-collected and the done/error callbacks never arrive
+
+
 def run_async(fn, *args, on_done=None, on_error=None, on_progress=None, **kw) -> Worker:
     w = Worker(fn, *args, with_progress=on_progress is not None, **kw)
+    w.setAutoDelete(False)
+    _ACTIVE.add(w)
+    release = lambda *_: _ACTIVE.discard(w)
     if on_done:
         w.signals.done.connect(on_done)
     if on_error:
         w.signals.error.connect(on_error)
     if on_progress:
         w.signals.progress.connect(on_progress)
+    w.signals.done.connect(release)       # connected last: runs after the callbacks
+    w.signals.error.connect(release)
     QThreadPool.globalInstance().start(w)
     return w
 
