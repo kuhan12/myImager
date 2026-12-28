@@ -6,7 +6,7 @@ import logging
 import numpy as np
 from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QGridLayout, QGroupBox,
-                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
+                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..core.calibration import TaughtPoint
@@ -30,7 +30,7 @@ class StageTab(QWidget):
 
         left = QVBoxLayout()
         # ---------------- connection
-        g = QGroupBox("Zaber controller")
+        g = QGroupBox("XY stage (Zaber controller, USB)")
         f = QFormLayout(g)
         self.port = QComboBox()
         self.port.setEditable(True)
@@ -103,6 +103,67 @@ class StageTab(QWidget):
         f.addRow("Y min / max", _pair(self.ymin, self.ymax))
         f.addRow(b_rl)
         left.addWidget(g)
+
+        # ---------------- Z focus stage (own USB connection)
+        g = QGroupBox("Z focus stage (own USB connection)")
+        f = QFormLayout(g)
+        self.z_en = QCheckBox("Use Z stage")
+        self.z_port = QComboBox(); self.z_port.setEditable(True)
+        b_zref = QPushButton("↻"); b_zref.setFixedWidth(32)
+        b_zref.clicked.connect(self.refresh_ports)
+        zrow = QHBoxLayout(); zrow.addWidget(self.z_port, 1); zrow.addWidget(b_zref)
+        self.z_addr = ispin(1, 99, 1)
+        self.z_axis = ispin(1, 9, 1)
+        self.z_conn = QPushButton("Connect Z")
+        self.z_conn.clicked.connect(self.toggle_z)
+        self.z_info = QLabel("Not connected")
+        self.z_info.setWordWrap(True)
+        self.z_pos = QLabel("Z —")
+        self.z_pos.setStyleSheet("font: bold 12pt monospace")
+        self.z_step = QComboBox()
+        self.z_step.addItems(["1", "2", "5", "10", "25", "50", "100", "500", "1000"])
+        self.z_step.setCurrentText("10")
+        self.z_up = QPushButton("Z+")
+        self.z_dn = QPushButton("Z−")
+        self.z_up.clicked.connect(lambda: self.jog_z(1))
+        self.z_dn.clicked.connect(lambda: self.jog_z(-1))
+        self.z_home = QPushButton("Home Z")
+        self.z_home.clicked.connect(lambda: self._run_z(self.main.focus.home))
+        jrow = QHBoxLayout()
+        for w in (QLabel("Step (µm)"), self.z_step, self.z_dn, self.z_up, self.z_home):
+            jrow.addWidget(w)
+        self.z_focus = dspin(-1000, 1000, 0, 4, 0.01, "mm")
+        self.z_set = QPushButton("Set focus = current Z")
+        self.z_set.clicked.connect(self.set_focus_here)
+        self.z_go = QPushButton("Go to focus")
+        self.z_go.clicked.connect(lambda: self._run_z(self.main.focus.go_focus))
+        frow = QHBoxLayout(); frow.addWidget(self.z_set); frow.addWidget(self.z_go)
+        self.z_min = dspin(-1000, 1000, 0, 3, 0.1, "mm")
+        self.z_max = dspin(-1000, 1000, 10, 3, 0.1, "mm")
+        b_zl = QPushButton("Read")
+        b_zl.setFixedWidth(50)
+        b_zl.clicked.connect(self.read_z_limits)
+        lrow = QHBoxLayout(); lrow.addWidget(self.z_min); lrow.addWidget(self.z_max); lrow.addWidget(b_zl)
+        self.z_before = QCheckBox("Move to focus before every scan / time point")
+        self.z_choff = QCheckBox("Add the channel's Z offset (Filters tab) per pass")
+        self.z_settle = dspin(0, 10000, 100, 0, 10, " ms")
+        f.addRow(self.z_en)
+        f.addRow("Serial port", zrow)
+        f.addRow("Device address / axis", _pair(self.z_addr, self.z_axis))
+        f.addRow(self.z_conn)
+        f.addRow(self.z_info)
+        f.addRow(self.z_pos)
+        f.addRow(jrow)
+        f.addRow("Focus position", self.z_focus)
+        f.addRow(frow)
+        f.addRow("Z limits min / max", lrow)
+        f.addRow("Settle after Z move", self.z_settle)
+        f.addRow(self.z_before)
+        f.addRow(self.z_choff)
+        left.addWidget(g)
+        self._z_buttons = (self.z_up, self.z_dn, self.z_home, self.z_set, self.z_go, b_zl)
+        for b in self._z_buttons:
+            b.setEnabled(False)
         left.addStretch(1)
 
         # ---------------- calibration
@@ -148,8 +209,11 @@ class StageTab(QWidget):
         right.addWidget(g)
 
         lay = QHBoxLayout(self)
-        lw = QWidget(); lw.setLayout(left); lw.setMaximumWidth(470)
-        lay.addWidget(lw)
+        lw = QWidget(); lw.setLayout(left)
+        scroll = QScrollArea(); scroll.setWidget(lw); scroll.setWidgetResizable(True)
+        scroll.setMaximumWidth(490); scroll.setMinimumWidth(450)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        lay.addWidget(scroll)
         lay.addLayout(right, 1)
 
         for w in (self.xmin, self.xmax, self.ymin, self.ymax, self.a1x, self.a1y):
@@ -157,6 +221,11 @@ class StageTab(QWidget):
         for w in (self.xsign, self.ysign):
             w.currentIndexChanged.connect(self._edited)
         self.swap.toggled.connect(self._edited)
+        for w in (self.z_addr, self.z_axis, self.z_focus, self.z_min, self.z_max, self.z_settle):
+            w.valueChanged.connect(self._edited)
+        for w in (self.z_en, self.z_before, self.z_choff):
+            w.toggled.connect(self._edited)
+        self.z_port.currentTextChanged.connect(self._edited)
         self.table.itemChanged.connect(self._table_edited)
 
         self.timer = QTimer(self)
@@ -183,6 +252,15 @@ class StageTab(QWidget):
             self.table.setRowCount(0)
             for p in c.points:
                 self._add_row(p)
+            fz = project.focus
+            self.z_en.setChecked(fz.enabled)
+            if fz.port:
+                self.z_port.setCurrentText(fz.port)
+            self.z_addr.setValue(fz.device_address); self.z_axis.setValue(fz.axis)
+            self.z_focus.setValue(fz.focus_mm)
+            self.z_min.setValue(fz.min_mm); self.z_max.setValue(fz.max_mm)
+            self.z_settle.setValue(fz.settle_ms)
+            self.z_before.setChecked(fz.move_before_scan); self.z_choff.setChecked(fz.channel_offsets)
         finally:
             self._loading = False
 
@@ -204,6 +282,15 @@ class StageTab(QWidget):
             except (ValueError, AttributeError):
                 pass
         c.points = pts
+        fz = project.focus
+        fz.enabled = self.z_en.isChecked()
+        fz.port = self.z_port.currentText().strip()
+        fz.device_address, fz.axis = self.z_addr.value(), self.z_axis.value()
+        fz.focus_mm = self.z_focus.value()
+        fz.min_mm, fz.max_mm = self.z_min.value(), self.z_max.value()
+        fz.settle_ms = self.z_settle.value()
+        fz.move_before_scan, fz.channel_offsets = self.z_before.isChecked(), self.z_choff.isChecked()
+        self.main.focus.cfg = fz if self.main.focus.connected else self.main.focus.cfg
 
     def refresh(self, project):
         self.cal_info.setText(project.calib.describe(project.plate))
@@ -224,20 +311,96 @@ class StageTab(QWidget):
 
     # ------------------------------------------------------------------ connection
     def refresh_ports(self):
-        cur = self.port.currentText()
-        self.port.clear()
-        self.port.addItems(list_serial_ports())
-        if cur:
-            self.port.setCurrentText(cur)
+        ports = list_serial_ports()
+        for combo in (self.port, getattr(self, "z_port", None)):
+            if combo is None:
+                continue
+            cur = combo.currentText()
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItems(ports)
+            if cur:
+                combo.setCurrentText(cur)
+            combo.blockSignals(False)
+
+    # ------------------------------------------------------------------ Z
+    def toggle_z(self):
+        z = self.main.focus
+        if z.connected:
+            z.disconnect()
+            self.z_conn.setText("Connect Z")
+            self.z_info.setText("Disconnected")
+            for b in self._z_buttons:
+                b.setEnabled(False)
+            return
+        self.main.sync_from_ui()
+        cfg = self.main.project.focus
+        clash = port_clash(self.main.project, "z")
+        if clash:
+            QMessageBox.warning(self, "Z stage", clash)
+            return
+        self.z_conn.setEnabled(False)
+        self.z_info.setText(f"Connecting to {cfg.port} ...")
+
+        def ok(info):
+            self.z_conn.setEnabled(True)
+            self.z_conn.setText("Disconnect Z")
+            self.z_info.setText(info)
+            for b in self._z_buttons:
+                b.setEnabled(True)
+            if not self.timer.isActive():
+                self.timer.start()
+            try:
+                if not z.is_homed():
+                    log.warning("Z stage is not homed - press Home Z before moving")
+            except Exception:
+                pass
+
+        def fail(msg):
+            self.z_conn.setEnabled(True)
+            self.z_info.setText("Connection failed")
+            QMessageBox.critical(self, "Z stage", msg)
+        run_async(z.connect, cfg, on_done=ok, on_error=fail)
+
+    def _run_z(self, fn, *a):
+        if not self.main.focus.connected:
+            return
+        self.main.sync_from_ui()
+        self.main.focus.cfg = self.main.project.focus
+        run_async(fn, *a, on_error=lambda m: QMessageBox.critical(self, "Z stage", m))
+
+    def jog_z(self, sign):
+        self._run_z(self.main.focus.move_rel, sign * float(self.z_step.currentText()) / 1000.0)
+
+    def set_focus_here(self):
+        try:
+            z = self.main.focus.position()
+        except Exception as e:
+            QMessageBox.warning(self, "Z stage", str(e))
+            return
+        self.z_focus.setValue(z)
+        log.info("Focus position set to Z %.4f mm", z)
+
+    def read_z_limits(self):
+        try:
+            lo, hi = self.main.focus.travel_limits()
+        except Exception as e:
+            QMessageBox.warning(self, "Z stage", f"Could not read limits: {e}")
+            return
+        self.z_min.setValue(lo); self.z_max.setValue(hi)
+        log.info("Z travel limits %.3f..%.3f mm (lower the max so the objective cannot touch the plate)", lo, hi)
 
     def _set_enabled(self, on: bool):
+        z_widgets = set(self._z_buttons) | {self.z_conn}
         for w in self.findChildren(QPushButton):
-            if w not in (self.b_conn,) and w.text() != "↻" and w.text() not in ("Remove selected", "Clear"):
+            if w not in (self.b_conn,) and w not in z_widgets and w.text() != "↻" \
+                    and w.text() not in ("Remove selected", "Clear"):
                 w.setEnabled(on)
 
     def toggle_connect(self):
         if self.stage.connected:
-            self.timer.stop()
+            if not self.main.focus.connected:
+                self.timer.stop()
             self.stage.disconnect()
             self.b_conn.setText("Connect")
             self.info.setText("Disconnected")
@@ -248,6 +411,10 @@ class StageTab(QWidget):
         cfg = self.main.project.zaber
         if not cfg.port:
             QMessageBox.warning(self, "Zaber", "Select a serial port first")
+            return
+        clash = port_clash(self.main.project, "xy")
+        if clash:
+            QMessageBox.warning(self, "Zaber", clash)
             return
         self.b_conn.setEnabled(False)
         self.info.setText(f"Connecting to {cfg.port} ...")
@@ -327,6 +494,12 @@ class StageTab(QWidget):
         log.info("Travel limits X %.3f..%.3f, Y %.3f..%.3f mm", x0, x1, y0, y1)
 
     def poll(self):
+        z = self.main.focus
+        if z.connected:
+            try:
+                self.z_pos.setText(f"Z {z.position():9.4f} mm")
+            except Exception as e:
+                self.z_pos.setText(f"(Z unavailable: {e})")
         if not self.stage.connected:
             return
         try:
@@ -370,6 +543,23 @@ class StageTab(QWidget):
     def clear_points(self):
         self.table.setRowCount(0)
         self.changed.emit()
+
+
+def port_clash(project, which: str) -> str:
+    """Error text when two Zaber connections would open the same serial port, else ''."""
+    ports = {"xy": project.zaber.port.strip()}
+    w = project.wheel
+    if w.mode == "per_pass" and not w.use_stage_connection:
+        ports["wheel"] = w.port.strip()
+    if project.focus.enabled:
+        ports["z"] = project.focus.port.strip()
+    names = {"xy": "XY stage", "wheel": "filter wheel", "z": "Z stage"}
+    mine = ports.get(which, "")
+    for k, v in ports.items():
+        if k != which and v and v.lower() == mine.lower():
+            return (f"The {names[which]} and the {names[k]} are both set to {mine}. Each USB connection is its "
+                    f"own COM port: pick the right one (Device Manager → Ports shows them).")
+    return ""
 
 
 def _pair(a, b):

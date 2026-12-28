@@ -18,7 +18,8 @@ MODES = [("No filter wheel (single channel)", "none"),
          ("Separate wheel - one pass per channel", "per_pass"),
          ("Wheel on XY controller - all channels per position", "per_position")]
 ORDERS = [("Serpentine 1,2,3,3,2,1 (fewer wheel moves)", "serpentine"), ("Cyclic 1,2,3,1,2,3", "cyclic")]
-COLS = ["On", "Name", "Filter #", "Exposure (µs)", "Gain (dB)", "Offset x (px)", "Offset y (px)", ""]
+COLS = ["On", "Name", "Filter #", "Exposure (µs)", "Gain (dB)", "Offset x (px)", "Offset y (px)",
+        "Z offset (µm)", ""]
 
 
 class FiltersTab(QWidget):
@@ -40,7 +41,7 @@ class FiltersTab(QWidget):
         self.mode_help = QLabel()
         self.mode_help.setWordWrap(True)
         self.mode_help.setStyleSheet("color:gray")
-        self.same_conn = QCheckBox("On the stage's serial connection (daisy chain)")
+        self.same_conn = QCheckBox("On the stage's serial connection (daisy chain) - untick for its own USB")
         self.port = QComboBox(); self.port.setEditable(True); self.port.addItems(list_serial_ports())
         self.addr = ispin(1, 99, 2)
         self.axis = ispin(1, 9, 1)
@@ -104,8 +105,10 @@ class FiltersTab(QWidget):
         row.addStretch(1)
         v.addLayout(row)
         note = QLabel("“Go” moves the wheel to the channel's filter and sets its exposure/gain on the camera, "
-                      "so you can check focus and brightness in the live view. Offsets shift a channel "
-                      "when stitching (filter-wedge / chromatic shift) - measure them on a bead or edge sample.")
+                      "so you can check focus and brightness in the live view (and moves Z to focus + the channel's "
+                      "Z offset). Offsets x/y shift a channel when stitching (filter-wedge / chromatic shift) - "
+                      "measure them on a bead or edge sample. Z offsets are applied in the one-pass-per-channel "
+                      "mode only.")
         note.setWordWrap(True)
         note.setStyleSheet("color:gray")
         v.addWidget(note)
@@ -201,20 +204,21 @@ class FiltersTab(QWidget):
         self.table.setCellWidget(r, 1, name)
         widgets = [ispin(1, 32, c.filter_index), dspin(10, 10_000_000, c.exposure_us, 0, 100),
                    dspin(0, 48, c.gain_db, 2, 0.5), dspin(-500, 500, c.offset_x_px, 2, 0.5),
-                   dspin(-500, 500, c.offset_y_px, 2, 0.5)]
+                   dspin(-500, 500, c.offset_y_px, 2, 0.5), dspin(-5000, 5000, c.z_offset_um, 1, 1)]
         for i, w in enumerate(widgets):
             w.valueChanged.connect(self._edited)
             self.table.setCellWidget(r, 2 + i, w)
         go = QPushButton("Go")
         go.clicked.connect(lambda _=False, wdg=name: self.go_channel(wdg))
-        self.table.setCellWidget(r, 7, go)
+        self.table.setCellWidget(r, 8, go)
 
     def _row_channel(self, r: int) -> Channel:
         cw = self.table.cellWidget
         on = cw(r, 0).findChild(QCheckBox)
         return Channel(name=cw(r, 1).text().strip() or f"ch{r + 1}", filter_index=cw(r, 2).value(),
                        exposure_us=cw(r, 3).value(), gain_db=cw(r, 4).value(), enabled=on.isChecked(),
-                       offset_x_px=cw(r, 5).value(), offset_y_px=cw(r, 6).value())
+                       offset_x_px=cw(r, 5).value(), offset_y_px=cw(r, 6).value(),
+                       z_offset_um=cw(r, 7).value())
 
     def _set_channels(self, chans):
         self._loading = True
@@ -269,6 +273,11 @@ class FiltersTab(QWidget):
             self.info.setText("Disconnected")
             return
         self.main.sync_from_ui()
+        from .tab_stage import port_clash
+        clash = port_clash(self.main.project, "wheel")
+        if clash:
+            QMessageBox.warning(self, "Filter wheel", clash)
+            return
         try:
             info = self.wheel.connect(self.main.project.wheel, self.main.stage)
         except Exception as e:
@@ -306,6 +315,10 @@ class FiltersTab(QWidget):
         if cam.is_open:
             cam.set_exposure_gain(c.exposure_us, c.gain_db)
         self._wheel_call(self.wheel.move_to, f"Wheel at filter {c.filter_index} ({c.name})", c.filter_index)
+        f, z = self.main.project.focus, self.main.focus
+        if f.enabled and z.connected:
+            off = c.z_offset_um if f.channel_offsets else 0.0
+            run_async(z.go_focus, off, on_error=lambda m: log.error("Z move failed: %s", m))
 
 
 def _pair(a, b):

@@ -19,6 +19,20 @@ from ..core.project import FilterWheelSettings
 log = logging.getLogger(__name__)
 
 
+def pick_device(devices, address: int, port: str, what: str):
+    """The device with this address; on a port with a single device that device, whatever its address."""
+    if not devices:
+        raise RuntimeError(f"No Zaber device found on {port}")
+    match = [d for d in devices if d.device_address == address]
+    if match:
+        return match[0]
+    if len(devices) == 1:
+        log.info("%s: using the only device on %s (address %d, not %d)", what, port,
+                 devices[0].device_address, address)
+        return devices[0]
+    raise RuntimeError(f"No device with address {address} on {port} (found: "
+                       f"{', '.join(str(d.device_address) for d in devices)})")
+
 
 class ZaberFilterWheel:
     def __init__(self):
@@ -48,11 +62,7 @@ class ZaberFilterWheel:
             load_zaber()
             from zaber_motion.ascii import Connection
             self._own_conn = Connection.open_serial_port(cfg.port)
-            devs = self._own_conn.detect_devices()
-            match = [d for d in devs if d.device_address == cfg.device_address]
-            if not match:
-                raise RuntimeError(f"No device with address {cfg.device_address} on {cfg.port}")
-            device = match[0]
+            device = pick_device(self._own_conn.detect_devices(), cfg.device_address, cfg.port, "filter wheel")
         self.axis = device.get_axis(cfg.axis)
         info = f"{device.name} addr {device.device_address} axis {cfg.axis}"
         try:

@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
 from ..core.runfile import save_image
 from ..hw.acquisition import AcquisitionRun
 from ..hw.basler_camera import BaslerCamera
-from ..hw.multipass import MultiPassRun
+from ..hw.multipass import MultiPassRun, focus_in_use
 from .widgets import ImageView, dspin, run_async
 
 log = logging.getLogger("wellscan")
@@ -339,6 +339,10 @@ class CameraTab(QWidget):
             if QMessageBox.question(self, "Acquisition", f"{run_dir} exists. Overwrite?") != QMessageBox.Yes:
                 return
         project = self.main.project
+        if project.focus.enabled and project.focus.move_before_scan and not self.main.focus.connected:
+            QMessageBox.warning(self, "Acquisition", "Connect the Z stage first (Stage tab), or untick "
+                                                     "'Use Z stage' there")
+            return
         on_done = lambda s, n: self.bridge.acq_done.emit(s, n)
         if project.wheel.mode == "per_pass":
             simulate = self.sw_trig.isChecked()
@@ -356,9 +360,19 @@ class CameraTab(QWidget):
                 return
             self.run = MultiPassRun(self.main.stage, self.main.wheel, self.cam, project, pts, run_dir,
                                     on_frame=self._acq_frame, on_done=on_done,
-                                    on_status=self.bridge.status.emit, simulate_mcu=simulate)
+                                    on_status=self.bridge.status.emit, simulate_mcu=simulate,
+                                    focus=self.main.focus)
             n_frames = len(self.run.frames)
         else:
+            if focus_in_use(self.main.focus, project):
+                try:
+                    QApplication.setOverrideCursor(Qt.WaitCursor)
+                    self.main.focus.go_focus()
+                except Exception as e:
+                    QMessageBox.critical(self, "Acquisition", f"Z move to focus failed: {e}")
+                    return
+                finally:
+                    QApplication.restoreOverrideCursor()
             self.run = AcquisitionRun(self.cam, project, pts, run_dir, on_frame=self._acq_frame, on_done=on_done)
             n_frames = len(self.run.frames)
         try:

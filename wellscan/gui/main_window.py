@@ -15,6 +15,7 @@ from ..core.estimate import estimate_run_s
 from ..core.scan import build_frames, estimate_time_s, out_of_range, plan_scan, selected_wells
 from ..hw.basler_camera import BaslerCamera
 from ..hw.filter_wheel import ZaberFilterWheel
+from ..hw.focus_stage import ZaberFocus
 from ..hw.zaber_stage import ZaberStage
 from .tab_camera import CameraTab
 from .tab_filters import FiltersTab
@@ -40,6 +41,7 @@ class MainWindow(QMainWindow):
         self.stage = ZaberStage()
         self.camera = BaslerCamera()
         self.wheel = ZaberFilterWheel()
+        self.focus = ZaberFocus()
         self.last_run_dir = ""
         self._dirty = False
 
@@ -270,6 +272,7 @@ class MainWindow(QMainWindow):
             pass
         try:
             self.wheel.disconnect()
+            self.focus.disconnect()
             self.stage.disconnect()
         except Exception:
             pass

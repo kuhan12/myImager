@@ -456,6 +456,10 @@ class ExperimentTab(QWidget):
         if p.wheel.mode == "per_pass" and not main.wheel.connected:
             QMessageBox.warning(self, "Time-lapse", "Connect the filter wheel first (Filters tab)")
             return
+        if p.focus.enabled and p.focus.move_before_scan and not main.focus.connected:
+            QMessageBox.warning(self, "Time-lapse", "Connect the Z stage first (Stage tab), or untick "
+                                                    "'Use Z stage' there")
+            return
         if e.trigger == "simulate" and p.wheel.mode == "per_position":
             QMessageBox.warning(self, "Time-lapse", "Simulation is not possible with the filter wheel on the "
                                                     "stage controller")
@@ -491,7 +495,7 @@ class ExperimentTab(QWidget):
         b = self.bridge
         self.run = TimeLapseRun(main.stage, main.wheel, main.camera, p, pts, exp_dir, mcu=mcu,
                                 on_status=b.status.emit, on_progress=b.progress.emit,
-                                on_frame=self._frame, on_done=b.done.emit)
+                                on_frame=self._frame, on_done=b.done.emit, focus=main.focus)
         self._last_frame = 0.0
         self._t_start = dt.datetime.now()
         try:

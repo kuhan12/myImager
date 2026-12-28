@@ -70,6 +70,23 @@ class Channel:
     enabled: bool = True
     offset_x_px: float = 0.0       # chromatic / filter-wedge shift applied when stitching
     offset_y_px: float = 0.0
+    z_offset_um: float = 0.0       # focus offset of this channel relative to the focus position
+
+
+@dataclass
+class FocusSettings:
+    """Zaber Z (focus) stage on its own controller / USB port."""
+    enabled: bool = False
+    port: str = ""
+    baud: int = 115200
+    device_address: int = 1        # ignored when the port has exactly one device
+    axis: int = 1
+    focus_mm: float = 0.0          # focus position used for scans
+    min_mm: float = 0.0            # soft limits: the app never moves Z outside these
+    max_mm: float = 10.0
+    move_before_scan: bool = True  # move to focus before every scan / time point
+    channel_offsets: bool = True   # add each channel's Z offset (one-pass-per-channel mode)
+    settle_ms: float = 100.0       # wait after a Z move
 
 
 @dataclass
@@ -179,6 +196,7 @@ class Project:
     stitch: StitchSettings = field(default_factory=StitchSettings)
     wheel: FilterWheelSettings = field(default_factory=FilterWheelSettings)
     experiment: ExperimentSettings = field(default_factory=ExperimentSettings)
+    focus: FocusSettings = field(default_factory=FocusSettings)
 
     def to_dict(self) -> dict:
         return {
@@ -192,6 +210,7 @@ class Project:
             "stitch": asdict(self.stitch),
             "wheel": self.wheel.to_dict(),
             "experiment": asdict(self.experiment),
+            "focus": asdict(self.focus),
         }
 
     @staticmethod
@@ -206,6 +225,7 @@ class Project:
             stitch=_load(StitchSettings, d.get("stitch")),
             wheel=FilterWheelSettings.from_dict(d.get("wheel")),
             experiment=ExperimentSettings.from_dict(d.get("experiment")),
+            focus=_load(FocusSettings, d.get("focus")),
         )
 
     def save(self, path: str | Path) -> None:

@@ -35,8 +35,9 @@ class TimeLapseRun:
     def __init__(self, stage, wheel, camera, project: Project, points: List[ScanPoint], exp_dir: Path,
                  mcu=None, on_status: Optional[Callable[[str], None]] = None,
                  on_progress: Optional[Callable[[int, int], None]] = None,
-                 on_frame=None, on_done: Optional[Callable[[str], None]] = None):
+                 on_frame=None, on_done: Optional[Callable[[str], None]] = None, focus=None):
         self.stage, self.wheel, self.camera, self.mcu = stage, wheel, camera, mcu
+        self.focus = focus
         self.project, self.points = project, points
         self.exp = project.experiment
         self.exp_dir = Path(exp_dir)
@@ -121,7 +122,7 @@ class TimeLapseRun:
                 run = MultiPassRun(self.stage, self.wheel, self.camera, self.project, self.points, run_dir,
                                    on_frame=self.on_frame, on_done=_done,
                                    on_status=lambda s, k=k: self.on_status(f"Time point {k + 1}/{n}: {s}"),
-                                   simulate_mcu=sim, start_mcu=start_mcu)
+                                   simulate_mcu=sim, start_mcu=start_mcu, focus=self.focus)
                 self.current = run
                 run.start()
                 while not finished.wait(0.2):

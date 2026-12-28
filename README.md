@@ -166,6 +166,20 @@ Use **Centre well under camera** to check the calibration on any well.
 > Mount the plate with its **long side along the 120 mm axis** (tick *Stage X moves along plate rows* if that's
 > the X axis). Points outside the limits are shown in red and cannot be programmed.
 
+**Three USB connections (XY, filter wheel, Z).** Each Zaber controller on its own USB cable is its own
+COM port (Windows Device Manager → Ports; unplug one to see which disappears):
+* **XY stage**: Stage tab → *XY stage*, its COM port.
+* **Filter wheel**: Filters tab → mode *One pass per channel*, untick *On the stage's serial connection*, pick
+  the wheel's COM port. On its own port the device address does not matter (the only device is used).
+* **Z stage**: Stage tab → *Z focus stage*, tick *Use Z stage*, pick its COM port, *Connect Z*, *Home Z*.
+  Find focus in live view with Z+/Z− (µm steps), then *Set focus = current Z*. **Set the Z limits** (*Read*,
+  then lower the max) so the objective can never touch the plate; the app refuses moves outside them.
+
+The app refuses to open two connections on the same COM port. The XY sequence still runs on the XY controller from
+the MCU; Z is moved by the PC: to the focus position before every scan, every pass (one pass per channel, plus
+the channel's *Z offset* from the Filters table, for filters that focus differently) and every time-lapse time
+point. The Filters tab's *Go* button also moves Z to that channel's focus.
+
 ### 3 · Filters & channels (multi-channel imaging)
 Each channel has a name, a wheel position (1-based, like Zaber's `move index n`), an exposure and gain, and an optional
 pixel offset that corrects a filter-wedge or chromatic shift during stitching. **Go** moves the wheel and sets that

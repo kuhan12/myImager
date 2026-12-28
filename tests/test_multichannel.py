@@ -187,3 +187,55 @@ def test_multipass_emulated(tmp_path):
     files = sorted(p.name for p in tmp_path.glob("0*_*"))
     assert len(files) == 2 * len(pts)
     assert files[0].endswith("_F1.tif") and files[-1].endswith("_F2.tif")
+
+
+class FakeFocus:
+    connected = True
+    def __init__(self): self.moves = []
+    def go_focus(self, off=0.0): self.moves.append(off)
+
+
+def test_multipass_moves_focus_per_channel(tmp_path):
+    pytest.importorskip("pypylon.pylon")
+    from wellscan.hw.basler_camera import BaslerCamera
+    from wellscan.hw.multipass import MultiPassRun
+    devs = BaslerCamera.list_devices()
+    if not devs:
+        pytest.skip("no pylon emulator")
+    cam = BaslerCamera()
+    cam.open(devs[0][1])
+    proj = Project()
+    proj.optics.magnification = 4
+    proj.scan.selected = ["A1"]
+    proj.zaber.settle_ms = proj.wheel.settle_ms = 0
+    _wheel(proj, "per_pass", 2)
+    proj.wheel.channels[1].z_offset_um = 12.5
+    proj.focus.enabled = True
+    pts = plan_scan(proj.plate, proj.optics, proj.scan, proj.calib)
+    focus, done = FakeFocus(), []
+    run = MultiPassRun(FakeStage(), FakeWheel(), cam, proj, pts, tmp_path, on_done=lambda s, n: done.append(s),
+                       simulate_mcu=True, focus=focus)
+    run.start()
+    for _ in range(300):
+        if done:
+            break
+        time.sleep(0.05)
+    cam.close()
+    assert run.error is None, run.error
+    assert focus.moves == [0.0, 12.5]
+
+
+def test_pick_device_and_port_clash():
+    from types import SimpleNamespace as NS
+    from wellscan.hw.filter_wheel import pick_device
+    from wellscan.gui.tab_stage import port_clash
+    d1 = NS(device_address=1)
+    assert pick_device([d1], 2, "COM5", "wheel") is d1          # single device on its own port
+    with pytest.raises(RuntimeError):
+        pick_device([d1, NS(device_address=3)], 2, "COM5", "wheel")
+    p = Project()
+    p.zaber.port, p.focus.enabled, p.focus.port = "COM3", True, "com3"
+    assert "Z stage" in port_clash(p, "z")
+    p.focus.port = "COM4"
+    p.wheel.mode, p.wheel.use_stage_connection, p.wheel.port = "per_pass", False, "COM5"
+    assert port_clash(p, "z") == "" and port_clash(p, "wheel") == ""

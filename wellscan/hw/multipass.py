@@ -32,11 +32,17 @@ class RunCancelled(Exception):
     pass
 
 
+def focus_in_use(focus, project: Project) -> bool:
+    """Should runs move the Z stage? (enabled, connected, and 'move before scan' on)"""
+    f = project.focus
+    return focus is not None and f.enabled and f.move_before_scan and focus.connected
+
+
 class MultiPassRun:
     def __init__(self, stage, wheel, camera, project: Project, points: List[ScanPoint], run_dir: Path,
                  on_frame=None, on_done: Optional[Callable[[int, int], None]] = None,
                  on_status: Optional[Callable[[str], None]] = None, simulate_mcu: bool = False,
-                 start_mcu: Optional[Callable[[], None]] = None):
+                 start_mcu: Optional[Callable[[], None]] = None, focus=None):
         self.stage, self.wheel, self.camera = stage, wheel, camera
         self.project, self.points = project, points
         self.frames: List[Frame] = build_frames(points, project.wheel)
@@ -44,6 +50,7 @@ class MultiPassRun:
         self.on_done = on_done
         self.simulate = simulate_mcu
         self.start_mcu = start_mcu      # called once, right after the first pass is armed
+        self.focus = focus if focus_in_use(focus, project) else None
         if simulate_mcu and project.wheel.mode == "per_position":
             raise ValueError("Simulation is not available with the wheel on the stage controller")
         self.cancel_event = threading.Event()
@@ -118,6 +125,9 @@ class MultiPassRun:
                 self._check()
                 if not self.simulate:
                     self._wait_stage_idle()
+                if self.focus is not None:
+                    off = ch.z_offset_um if (ch is not None and self.project.focus.channel_offsets) else 0.0
+                    self.focus.go_focus(off)
                 if ch is not None:
                     self.on_status(f"Pass {ci + 1}/{len(chans)}: {ch.name} (filter {ch.filter_index})")
                     log.info("Pass %d/%d: channel %s, filter %d, exposure %.0f us",
