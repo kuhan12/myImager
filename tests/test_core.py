@@ -204,3 +204,17 @@ def test_well_orders():
     pts = plan_scan(p, OpticsDef(magnification=10), s)
     rows = [(q.tile_row, q.tile_col) for q in pts]
     assert rows == sorted(rows)            # raster: no serpentine reversal
+
+
+def test_compare_scan_orders():
+    from wellscan.core.estimate import compare_scan_orders
+    p = Project()
+    p.optics.magnification = 5
+    rows = compare_scan_orders(p)
+    assert len(rows) == 16
+    assert rows == sorted(rows, key=lambda r: r["seconds"])
+    best = (rows[0]["well_order"], rows[0]["tile_order"])
+    assert best[0].endswith("serpentine") and best[1].endswith("serpentine")
+    worst = rows[-1]
+    assert worst["seconds"] > rows[0]["seconds"] and worst["path_mm"] > rows[0]["path_mm"]
+    assert all(abs(r["fixed_s"] - rows[0]["fixed_s"]) < 1e-6 for r in rows)

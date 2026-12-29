@@ -4,9 +4,12 @@ from __future__ import annotations
 import copy
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QLineEdit, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QHeaderView,
+                               QMessageBox, QTableWidget, QTableWidgetItem, QLineEdit, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
                                QPushButton, QScrollArea, QSplitter, QVBoxLayout, QWidget)
 
+from ..core.estimate import compare_scan_orders
 from ..core.plate import PRESETS, PlateDef
 from .widgets import PlatePreview, dspin, ispin
 
@@ -22,8 +25,10 @@ SIDE_HELP = {
 SCALE_MODES = [("Optical magnification", "magnification"),
                ("Lens: focal length + object distance", "lens"),
                ("Measured µm / pixel", "measured")]
-ORDERS = [("Rows, serpentine", "rows_serpentine"), ("Rows, left->right (Z)", "rows"),
-          ("Columns, serpentine", "cols_serpentine"), ("Columns, top->bottom (N)", "cols"),
+ORDERS = [("Rows, serpentine: A1→A12, B12→B1, …", "rows_serpentine"),
+          ("Rows, Z: A1→A12, B1→B12, …", "rows"),
+          ("Columns, serpentine: A1→H1, H2→A2, …", "cols_serpentine"),
+          ("Columns, N: A1→H1, A2→H2, …", "cols"),
           ("Blocks of wells", "blocks"), ("Custom list", "custom")]
 LINE_ORDERS = ORDERS[:4]
 MODES = [("Tile grid per well", "per_well"), ("Area grid over selected wells", "area")]
@@ -161,6 +166,11 @@ class PlateTab(QWidget):
         f.addRow("Order inside block", self.in_blk)
         f.addRow("Custom order", self.custom)
         f.addRow("Tile order in well", self.tile_order)
+        b_cmp = QPushButton("Compare scan times of all patterns…")
+        b_cmp.setToolTip("Estimated run time of every well order × tile order with the current plate, wells,\n"
+                         "optics, stage speed/acceleration, settle time and exposure.")
+        b_cmp.clicked.connect(self.compare_orders)
+        f.addRow(b_cmp)
         self._scan_form = f
         f.addRow("", self.skip)
         f.addRow("Select wells", bl)
@@ -278,6 +288,25 @@ class PlateTab(QWidget):
         s.custom_order = self.custom.text().strip()
         s.skip_outside_tiles = self.skip.isChecked()
 
+    def compare_orders(self):
+        self.main.sync_from_ui()
+        p = self.main.project
+        try:
+            rows = compare_scan_orders(p)
+        except ValueError as e:
+            QMessageBox.warning(self, "Scan time", str(e))
+            return
+        if not rows:
+            QMessageBox.warning(self, "Scan time", "No scan positions - select wells first")
+            return
+        dlg = OrderCompareDialog(self, rows, (p.scan.well_order, p.scan.tile_order), p.scan.mode)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        wo, to = dlg.choice()
+        p.scan.well_order, p.scan.tile_order = wo, to
+        self.load(p)
+        self.changed.emit()
+
     # ------------------------------------------------------------------ events
     def _preset_changed(self, name):
         if self._loading or name not in PRESETS:
@@ -337,6 +366,72 @@ class PlateTab(QWidget):
         self.optics_info.setText(txt)
         self.preview.set_data(project.plate, project.optics, points, project.scan.selected)
         self.summary.setText(summary)
+
+
+_SHORT = {"rows_serpentine": "Rows, serpentine", "rows": "Rows, Z", "cols_serpentine": "Columns, serpentine",
+          "cols": "Columns, N", "blocks": "Blocks (current)", "custom": "Custom list"}
+
+
+def _fmt_s(t: float) -> str:
+    m, s = divmod(int(round(t)), 60)
+    h, m = divmod(m, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+class OrderCompareDialog(QDialog):
+    def __init__(self, parent, rows, current, scan_mode):
+        super().__init__(parent)
+        self.setWindowTitle("Scan time of each pattern")
+        self.resize(760, 520)
+        self.rows = rows
+        v = QVBoxLayout(self)
+        best = rows[0]["seconds"]
+        info = QLabel(
+            f"Estimated with the current settings, {rows[0]['positions']} positions. <b>Moving</b> is the only part "
+            "the pattern changes; <b>fixed</b> = settle + exposure + MCU handshake per image (lower them for big "
+            "gains: settle time, exposure, fewer tiles via overlap or 'skip tiles').")
+        info.setWordWrap(True)
+        v.addWidget(info)
+        t = QTableWidget(len(rows), 6)
+        t.setHorizontalHeaderLabels(["Well order", "Tile order", "Total", "vs fastest", "Moving / fixed",
+                                     "Path (m)"])
+        t.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        t.setSelectionBehavior(QAbstractItemView.SelectRows)
+        t.setSelectionMode(QAbstractItemView.SingleSelection)
+        t.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        for col in (0, 1, 3):
+            t.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeToContents)
+        cur_row = 0
+        for i, r in enumerate(rows):
+            wo = "(area grid)" if scan_mode == "area" else _SHORT[r["well_order"]]
+            vals = [wo, _SHORT[r["tile_order"]], _fmt_s(r["seconds"]),
+                    "fastest" if i == 0 else f"+{_fmt_s(r['seconds'] - best)} (+{(r['seconds'] / best - 1) * 100:.0f}%)",
+                    f"{_fmt_s(r['move_s'])} / {_fmt_s(r['fixed_s'])}", f"{r['path_mm'] / 1000:.2f}"]
+            for j, val in enumerate(vals):
+                it = QTableWidgetItem(val)
+                if (r["well_order"], r["tile_order"]) == current:
+                    it.setBackground(QColor(255, 243, 205))
+                    cur_row = i
+                t.setItem(i, j, it)
+        t.selectRow(0)
+        self.table = t
+        v.addWidget(t, 1)
+        note = QLabel(f"Yellow = current setting ({_fmt_s(rows[cur_row]['seconds'])}). The model assumes both axes "
+                      "move alike; time a real run (log: 'Acquisition finished … in N s') to confirm.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color:gray")
+        v.addWidget(note)
+        bb = QDialogButtonBox()
+        self.b_use = bb.addButton("Use selected pattern", QDialogButtonBox.AcceptRole)
+        bb.addButton(QDialogButtonBox.Close)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        t.doubleClicked.connect(self.accept)
+        v.addWidget(bb)
+
+    def choice(self):
+        r = self.rows[max(self.table.currentRow(), 0)]
+        return r["well_order"], r["tile_order"]
 
 
 def _pair(a, b):

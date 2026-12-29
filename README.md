@@ -148,6 +148,11 @@ adjust the rotation or mirror.
       `A1-H1` down a column, `A4-A1` backwards, `C3-D6` is a rectangle (row by row). Selected wells that are not
       listed follow at the end, row by row; listed wells that are not selected are skipped.
   * **Tile order in well**: the same four line patterns for the tiles inside each well (or the area grid).
+  * **Compare scan times of all patterns…** estimates the run time of every well order × tile order with your
+    plate, wells, optics, stage speed/acceleration, settle time and exposure, fastest first; *Use selected
+    pattern* applies one. Serpentine orders (e.g. *Columns, serpentine*: A1→H1, H2→A2, …) are usually fastest.
+    The dialog also splits time into *moving* (depends on the pattern) and *fixed* (settle + exposure + handshake
+    per image): stage acceleration, settle time and overlap usually matter more than the pattern.
   * The order only changes the stage path. Stitching does not depend on it, but the stored Zaber sequence does:
     **re-program the controller (Program tab ①) after changing the order.**
 
