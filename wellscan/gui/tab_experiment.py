@@ -208,6 +208,19 @@ class ExperimentTab(QWidget):
         f.addRow(self.save_stamped)
         right.addWidget(g)
 
+        g = QGroupBox("Focus drift correction (Z stage)")
+        f = QFormLayout(g)
+        self.af_tp = QCheckBox("Autofocus before every time point")
+        self.af_tp.setToolTip("Corrects slow focus drift (temperature, evaporation): autofocus at the reference "
+                              "well, then shift the focus position (and focus map) by the change.")
+        self.af_well = QLineEdit()
+        self.af_well.setPlaceholderText("first scanned well")
+        self.af_tp_range = dspin(5, 1000, 30, 0, 5, " µm")
+        f.addRow(self.af_tp)
+        f.addRow("Reference well", self.af_well)
+        f.addRow("Search ±", self.af_tp_range)
+        right.addWidget(g)
+
         g = QGroupBox("Time stamp")
         f = QFormLayout(g)
         self.st_elapsed = QCheckBox("Elapsed time (T+hh:mm)")
@@ -279,6 +292,9 @@ class ExperimentTab(QWidget):
         for w in (self.trigger, self.st_pos, self.v_fmt):
             w.currentIndexChanged.connect(self._edited)
         self.mcu_port.currentTextChanged.connect(self._edited)
+        self.af_tp.toggled.connect(self._edited)
+        self.af_tp_range.valueChanged.connect(self._edited)
+        self.af_well.editingFinished.connect(self._edited)
         self.exp_name.editingFinished.connect(self._edited)
         self._tick = QTimer(self)
         self._tick.setInterval(1000)
@@ -313,6 +329,9 @@ class ExperimentTab(QWidget):
             self.v_well_px.setValue(e.video_well_px)
             self.v_plate_px.setValue(e.video_plate_px)
             self.v_fmt.setCurrentText(e.video_format)
+            fz = project.focus
+            self.af_tp.setChecked(fz.af_timepoint); self.af_well.setText(fz.af_well)
+            self.af_tp_range.setValue(fz.af_timepoint_range_um)
             self._plate_shape = None
             self._names = dict(e.well_names)
             self.table.setRowCount(0)          # new project: do not keep the old table's names
@@ -337,6 +356,9 @@ class ExperimentTab(QWidget):
         e.video_fps, e.video_well_px, e.video_plate_px = self.v_fps.value(), self.v_well_px.value(), \
             self.v_plate_px.value()
         e.video_format = self.v_fmt.currentText()
+        fz = project.focus
+        fz.af_timepoint, fz.af_well = self.af_tp.isChecked(), self.af_well.text().strip().upper()
+        fz.af_timepoint_range_um = self.af_tp_range.value()
         if self.table.rowCount():
             self._names = self.table.names()
         e.well_names = dict(self._names)
@@ -459,6 +481,10 @@ class ExperimentTab(QWidget):
         if p.focus.enabled and p.focus.move_before_scan and not main.focus.connected:
             QMessageBox.warning(self, "Time-lapse", "Connect the Z stage first (Stage tab), or untick "
                                                     "'Use Z stage' there")
+            return
+        if p.focus.af_timepoint and not (p.focus.enabled and main.focus.connected):
+            QMessageBox.warning(self, "Time-lapse", "Drift autofocus needs the Z stage: connect it on the Stage tab "
+                                                    "or untick 'Autofocus before every time point'")
             return
         if e.trigger == "simulate" and p.wheel.mode == "per_position":
             QMessageBox.warning(self, "Time-lapse", "Simulation is not possible with the filter wheel on the "

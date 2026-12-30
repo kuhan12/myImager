@@ -185,6 +185,21 @@ the MCU; Z is moved by the PC: to the focus position before every scan, every pa
 the channel's *Z offset* from the Filters table, for filters that focus differently) and every time-lapse time
 point. The Filters tab's *Go* button also moves Z to that channel's focus.
 
+**Autofocus & focus map** (Stage tab, needs the Z stage and an open camera):
+* **Autofocus here**: at the current XY, Z is swept ±*Search* in *coarse* steps, then around the best one in *fine*
+  steps; every image is scored with a sharpness metric (*laplacian* default; *tenengrad* for edges, *brenner* fast,
+  *normvar* for low-contrast / phase samples) on the central *Scored area*, and the peak is refined with a parabola
+  fit. Sweeps always run upwards (approach from below by *Backlash approach*). If nothing is sharp in the range it
+  searches 2 ranges further on each side; if still nothing, Z goes back and you get a message. With *set as focus
+  position* the result becomes the focus used by scans. Tips: focus roughly by hand first, use a well with cells
+  or structure, avoid saturation, fine step ≈ ⅓ of the depth of field (5×: 5 µm, 10×: 2 µm, 20×: 1 µm).
+* **Measure focus map**: autofocus at a few wells (default 4 corners + centre) and fit a plane. Shows how much the
+  focus changes across the plate. If that is more than the depth of field, *Use the focus map*: PC-paced runs
+  (simulate / software trigger) move Z for every well; MCU-paced runs use the map's Z at the centre of the scanned
+  wells (the MCU sequence on the XY controller cannot move a Z stage on another controller).
+* **Time-lapse drift correction** (Time-lapse tab): *Autofocus before every time point* at a reference well and shift
+  the focus (and the map) by the change; logged per time point in `experiment.json` (`drift_um`).
+
 ### 3 · Filters & channels (multi-channel imaging)
 Each channel has a name, a wheel position (1-based, like Zaber's `move index n`), an exposure and gain, and an optional
 pixel offset that corrects a filter-wedge or chromatic shift during stitching. **Go** moves the wheel and sets that

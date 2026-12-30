@@ -24,6 +24,7 @@ from typing import Callable, List, Optional
 from ..core.project import Project
 from ..core.scan import Frame, ScanPoint, build_frames
 from .acquisition import AcquisitionRun
+from .autofocus_run import scan_focus_z
 
 log = logging.getLogger(__name__)
 
@@ -104,8 +105,14 @@ class MultiPassRun:
 
     def _simulated_pass(self, target: int):
         settle = self.project.zaber.settle_ms / 1000.0
+        f = self.project.focus
+        per_well_z = self.focus is not None and f.use_map and bool(f.focus_map)
+        well = None
         for p in self.points:
             self._check()
+            if per_well_z and p.well and p.well != well:      # PC-paced: Z per well from the focus map
+                well = p.well
+                self.focus.go_focus(getattr(self, "_z_off", 0.0), z=scan_focus_z(self.project, well))
             before = self.acq.received
             self.stage.move_abs(p.stage_x, p.stage_y)
             time.sleep(settle)
@@ -127,7 +134,8 @@ class MultiPassRun:
                     self._wait_stage_idle()
                 if self.focus is not None:
                     off = ch.z_offset_um if (ch is not None and self.project.focus.channel_offsets) else 0.0
-                    self.focus.go_focus(off)
+                    self._z_off = off
+                    self.focus.go_focus(off, z=scan_focus_z(self.project))
                 if ch is not None:
                     self.on_status(f"Pass {ci + 1}/{len(chans)}: {ch.name} (filter {ch.filter_index})")
                     log.info("Pass %d/%d: channel %s, filter %d, exposure %.0f us",

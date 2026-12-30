@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
 from ..core.runfile import save_image
 from ..hw.acquisition import AcquisitionRun
 from ..hw.basler_camera import BaslerCamera
+from ..hw.autofocus_run import scan_focus_z
 from ..hw.multipass import MultiPassRun, focus_in_use
 from .widgets import ImageView, dspin, run_async
 
@@ -367,7 +368,7 @@ class CameraTab(QWidget):
             if focus_in_use(self.main.focus, project):
                 try:
                     QApplication.setOverrideCursor(Qt.WaitCursor)
-                    self.main.focus.go_focus()
+                    self.main.focus.go_focus(z=scan_focus_z(project))
                 except Exception as e:
                     QMessageBox.critical(self, "Acquisition", f"Z move to focus failed: {e}")
                     return

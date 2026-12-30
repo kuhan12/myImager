@@ -192,7 +192,10 @@ def test_multipass_emulated(tmp_path):
 class FakeFocus:
     connected = True
     def __init__(self): self.moves = []
-    def go_focus(self, off=0.0): self.moves.append(off)
+    def go_focus(self, off=0.0, z=None): self.moves.append(off); self.z.append(z)
+    @property
+    def z(self):
+        return self.__dict__.setdefault("_z", [])
 
 
 def test_multipass_moves_focus_per_channel(tmp_path):
@@ -223,6 +226,40 @@ def test_multipass_moves_focus_per_channel(tmp_path):
     cam.close()
     assert run.error is None, run.error
     assert focus.moves == [0.0, 12.5]
+    assert focus.z == [proj.focus.focus_mm] * 2
+
+
+def test_simulated_run_uses_focus_map_per_well(tmp_path):
+    pytest.importorskip("pypylon.pylon")
+    from wellscan.core.autofocus import FocusMap, FocusPoint
+    from wellscan.hw.basler_camera import BaslerCamera
+    from wellscan.hw.multipass import MultiPassRun
+    devs = BaslerCamera.list_devices()
+    if not devs:
+        pytest.skip("no pylon emulator")
+    cam = BaslerCamera()
+    cam.open(devs[0][1])
+    proj = Project()
+    proj.optics.magnification = 4
+    proj.scan.selected = ["A1", "A12"]
+    proj.zaber.settle_ms = 0
+    proj.focus.enabled, proj.focus.use_map = True, True
+    pts3 = [FocusPoint("A1", 14.38, 11.24, 5.0), FocusPoint("A12", 113.38, 11.24, 5.099),
+            FocusPoint("H1", 14.38, 74.24, 5.0)]
+    proj.focus.focus_map = FocusMap(pts3).fit().to_list()
+    pts = plan_scan(proj.plate, proj.optics, proj.scan, proj.calib)
+    focus, done = FakeFocus(), []
+    run = MultiPassRun(FakeStage(), None, cam, proj, pts, tmp_path, on_done=lambda s, n: done.append(s),
+                       simulate_mcu=True, focus=focus)
+    run.start()
+    for _ in range(300):
+        if done:
+            break
+        time.sleep(0.05)
+    cam.close()
+    assert run.error is None, run.error
+    # first the scan-centre Z, then one move per well: A1 = 5.000, A12 = 5.099
+    assert [round(z, 4) for z in focus.z[1:]] == [5.0, 5.099]
 
 
 def test_pick_device_and_port_clash():

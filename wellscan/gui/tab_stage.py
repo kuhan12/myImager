@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFormLay
 from ..core.calibration import TaughtPoint
 from ..core.plate import parse_well_name
 from ..hw.zaber_stage import list_serial_ports
+from .focus_panel import FocusPanel
 from .widgets import dspin, ispin, run_async
 
 log = logging.getLogger("wellscan")
@@ -207,6 +208,9 @@ class StageTab(QWidget):
         self.cal_info.setStyleSheet("color:#1565c0")
         v.addWidget(self.cal_info)
         right.addWidget(g)
+        self.focus_panel = FocusPanel(main)
+        self.focus_panel.changed.connect(self._edited)
+        right.addWidget(self.focus_panel)
 
         lay = QHBoxLayout(self)
         lw = QWidget(); lw.setLayout(left)
@@ -261,6 +265,7 @@ class StageTab(QWidget):
             self.z_min.setValue(fz.min_mm); self.z_max.setValue(fz.max_mm)
             self.z_settle.setValue(fz.settle_ms)
             self.z_before.setChecked(fz.move_before_scan); self.z_choff.setChecked(fz.channel_offsets)
+            self.focus_panel.load(project)
         finally:
             self._loading = False
 
@@ -290,6 +295,7 @@ class StageTab(QWidget):
         fz.min_mm, fz.max_mm = self.z_min.value(), self.z_max.value()
         fz.settle_ms = self.z_settle.value()
         fz.move_before_scan, fz.channel_offsets = self.z_before.isChecked(), self.z_choff.isChecked()
+        self.focus_panel.store(project)
         self.main.focus.cfg = fz if self.main.focus.connected else self.main.focus.cfg
 
     def refresh(self, project):
@@ -394,6 +400,7 @@ class StageTab(QWidget):
         z_widgets = set(self._z_buttons) | {self.z_conn}
         for w in self.findChildren(QPushButton):
             if w not in (self.b_conn,) and w not in z_widgets and w.text() != "↻" \
+                    and not self.focus_panel.isAncestorOf(w) \
                     and w.text() not in ("Remove selected", "Clear"):
                 w.setEnabled(on)
 

@@ -76,6 +76,11 @@ class ZaberFocus:
     def move_rel(self, dz: float, wait: bool = True):
         self.move_abs(self.position() + dz, wait)
 
+    def move_settled(self, z: float):
+        self.move_abs(z)
+        if self.cfg is not None and self.cfg.settle_ms > 0:
+            time.sleep(self.cfg.settle_ms / 1000.0)
+
     def stop(self):
         if self.axis is not None:
             self.axis.stop(wait_until_idle=False)
@@ -84,9 +89,14 @@ class ZaberFocus:
         s = self.axis.settings
         return s.get("limit.min", MM), s.get("limit.max", MM)
 
-    def go_focus(self, offset_um: float = 0.0):
-        """Move to the focus position + offset and wait for the settle time."""
-        z = self.cfg.focus_mm + offset_um / 1000.0
+    def go_focus(self, offset_um: float = 0.0, z: Optional[float] = None):
+        """Move to the focus position (or z) + offset, approaching from below, and wait for the settle time."""
+        z = (self.cfg.focus_mm if z is None else z) + offset_um / 1000.0
+        try:
+            if self.position() > z:
+                self.move_abs(z - self.cfg.af_backlash_um / 1000.0)
+        except ValueError:
+            pass
         self.move_abs(z)
         if self.cfg.settle_ms > 0:
             time.sleep(self.cfg.settle_ms / 1000.0)

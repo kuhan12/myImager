@@ -26,6 +26,7 @@ from ..core.scan import ScanPoint, selected_wells
 from ..core.stitch import stitch_run
 from ..core.timelapse import (ExperimentLog, delete_tiles, make_videos, save_stamped, timepoint_dir,
                               timepoint_offsets_s)
+from .autofocus_run import refocus_drift
 from .multipass import MultiPassRun
 
 log = logging.getLogger(__name__)
@@ -104,6 +105,19 @@ class TimeLapseRun:
                         if self.cancel_event.is_set():
                             break
                         raise TimeoutError("The MCU did not become idle (no 'RUN done' received)")
+                dz_um = None
+                fz = self.project.focus
+                if fz.af_timepoint and fz.enabled and self.focus is not None and self.focus.connected:
+                    self.on_status(f"Time point {k + 1}/{n}: autofocus")
+                    try:
+                        chans = self.project.wheel.active_channels()
+                        exp = chans[0].exposure_us if self.project.wheel.mode != "none" else \
+                            self.project.camera.exposure_us
+                        self.camera.set_exposure_gain(exp, chans[0].gain_db if self.project.wheel.mode != "none"
+                                                      else self.project.camera.gain_db)
+                        dz_um = refocus_drift(self.stage, self.focus, self.camera, self.project, self.cancel_event)
+                    except Exception as e:
+                        log.error("Drift autofocus failed: %s - keeping the previous focus", e)
                 start = dt.datetime.now()
                 t0_clock = t0_clock or start
                 run_dir = timepoint_dir(self.exp_dir, k)
@@ -134,7 +148,8 @@ class TimeLapseRun:
                 entry = {"index": k, "dir": run_dir.name, "planned_s": off,
                          "start": start.isoformat(timespec="seconds"), "end": end.isoformat(timespec="seconds"),
                          "elapsed_s": (start - t0_clock).total_seconds(), "frames": saved[1], "saved": saved[0],
-                         "error": run.error or "", "stitched": False}
+                         "error": run.error or "", "stitched": False,
+                         "focus_mm": self.project.focus.focus_mm, "drift_um": dz_um}
                 self.elog.add(entry)
                 log.info("Time point %d/%d: %d/%d frames in %.0f s", k + 1, n, saved[0], saved[1],
                          (end - start).total_seconds())

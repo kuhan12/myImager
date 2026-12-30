@@ -87,6 +87,20 @@ class FocusSettings:
     move_before_scan: bool = True  # move to focus before every scan / time point
     channel_offsets: bool = True   # add each channel's Z offset (one-pass-per-channel mode)
     settle_ms: float = 100.0       # wait after a Z move
+    # autofocus (Z sweep with a sharpness metric)
+    af_range_um: float = 100.0     # search ± this around the current focus
+    af_coarse_um: float = 10.0
+    af_fine_um: float = 2.0
+    af_metric: str = "laplacian"   # laplacian | tenengrad | brenner | normvar
+    af_roi_pct: float = 50.0       # central part of the image that is scored
+    af_backlash_um: float = 20.0   # every sweep approaches from below by this much
+    af_timepoint: bool = False     # time-lapse: autofocus before every time point
+    af_well: str = ""              # well used for that ("" = first scanned well)
+    af_timepoint_range_um: float = 30.0
+    # focus map: autofocus at a few wells -> plane z(x, y) over the plate
+    map_wells: str = ""            # "" = 4 corners + centre
+    focus_map: List[dict] = field(default_factory=list)
+    use_map: bool = False          # PC-paced runs: Z per well from the map; MCU runs: map at the scan centre
 
 
 @dataclass
